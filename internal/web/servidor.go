@@ -1,0 +1,269 @@
+// Package web expõe o painel: rotas, sessão e telas.
+package web
+
+import (
+	"embed"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/alexedwards/scs/pgxstore"
+	"github.com/alexedwards/scs/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/guilo23/cobranca-api/internal/auth"
+	"github.com/guilo23/cobranca-api/internal/evento"
+)
+
+//go:embed static
+var estaticos embed.FS
+
+const (
+	chaveUsuario = "usuario_id"
+	chaveAviso   = "aviso"
+	duracao      = 12 * time.Hour
+)
+
+type Servidor struct {
+	usuarios *auth.Usuarios
+	eventos  *evento.Servico
+	sessoes  *scs.SessionManager
+	store    *pgxstore.PostgresStore
+}
+
+// Novo monta o servidor. Chame Fechar ao encerrar.
+func Novo(pool *pgxpool.Pool, cookieSecure bool) *Servidor {
+	store := pgxstore.New(pool)
+	sessoes := scs.New()
+	sessoes.Store = store
+	sessoes.Lifetime = duracao
+	sessoes.Cookie.HttpOnly = true
+	sessoes.Cookie.SameSite = http.SameSiteLaxMode
+	sessoes.Cookie.Secure = cookieSecure
+	return &Servidor{
+		usuarios: auth.Novo(pool),
+		eventos:  evento.Novo(pool, time.Now),
+		sessoes:  sessoes,
+		store:    store,
+	}
+}
+
+// Fechar para a limpeza periódica de sessões.
+func (s *Servidor) Fechar() { s.store.StopCleanup() }
+
+type rota struct {
+	padrao  string
+	publica bool
+	handler http.HandlerFunc
+}
+
+// rotas é a lista única de rotas: tudo que não for marcado como público exige login.
+func (s *Servidor) rotas() []rota {
+	return []rota{
+		{"GET /static/", true, http.FileServerFS(estaticos).ServeHTTP},
+		{"GET /login", true, s.telaLogin},
+		{"POST /login", true, s.entrar},
+		{"POST /logout", false, s.sair},
+		{"GET /{$}", false, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/eventos", http.StatusSeeOther)
+		}},
+		{"GET /eventos", false, s.listarEventos},
+		{"GET /eventos/novo", false, s.telaNovoEvento},
+		{"POST /eventos", false, s.criarEvento},
+		{"GET /eventos/{id}", false, s.detalharEvento},
+		{"POST /eventos/{id}", false, s.atualizarEvento},
+		{"POST /eventos/{id}/publicar", false, s.publicarEvento},
+		{"POST /eventos/{id}/rascunho", false, s.despublicarEvento},
+	}
+}
+
+// Handler devolve a aplicação completa, já com os middlewares.
+func (s *Servidor) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for _, r := range s.rotas() {
+		if r.publica {
+			mux.Handle(r.padrao, r.handler)
+		} else {
+			mux.Handle(r.padrao, s.exigirLogin(r.handler))
+		}
+	}
+	protegido := http.NewCrossOriginProtection().Handler(s.sessoes.LoadAndSave(mux))
+	return cabecalhos(http.MaxBytesHandler(protegido, 64<<10))
+}
+
+func cabecalhos(prox http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		prox.ServeHTTP(w, r)
+	})
+}
+
+func (s *Servidor) exigirLogin(prox http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.sessoes.GetInt64(r.Context(), chaveUsuario) == 0 {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		prox.ServeHTTP(w, r)
+	})
+}
+
+func render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := c.Render(r.Context(), w); err != nil {
+		slog.Error("renderizar", "rota", r.URL.Path, "erro", err)
+	}
+}
+
+func falha(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, evento.ErrNaoEncontrado) {
+		http.NotFound(w, r)
+		return
+	}
+	slog.Error("requisição", "rota", r.URL.Path, "erro", err)
+	http.Error(w, "Erro interno. Tente novamente.", http.StatusInternalServerError)
+}
+
+func (s *Servidor) telaLogin(w http.ResponseWriter, r *http.Request) {
+	render(w, r, http.StatusOK, paginaLogin("", ""))
+}
+
+func (s *Servidor) entrar(w http.ResponseWriter, r *http.Request) {
+	email := r.PostFormValue("email")
+	id, err := s.usuarios.Autenticar(r.Context(), email, r.PostFormValue("senha"))
+	if errors.Is(err, auth.ErrCredenciais) {
+		render(w, r, http.StatusUnauthorized, paginaLogin(email, "E-mail ou senha inválidos."))
+		return
+	}
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	// Troca o token no login para evitar fixação de sessão.
+	if err := s.sessoes.RenewToken(r.Context()); err != nil {
+		falha(w, r, err)
+		return
+	}
+	s.sessoes.Put(r.Context(), chaveUsuario, id)
+	http.Redirect(w, r, "/eventos", http.StatusSeeOther)
+}
+
+func (s *Servidor) sair(w http.ResponseWriter, r *http.Request) {
+	if err := s.sessoes.Destroy(r.Context()); err != nil {
+		falha(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (s *Servidor) listarEventos(w http.ResponseWriter, r *http.Request) {
+	eventos, err := s.eventos.Listar(r.Context())
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaLista(eventos))
+}
+
+func (s *Servidor) telaNovoEvento(w http.ResponseWriter, r *http.Request) {
+	render(w, r, http.StatusOK, paginaNovo(evento.Formulario{}, nil))
+}
+
+func lerFormulario(r *http.Request) evento.Formulario {
+	v := r.PostFormValue
+	return evento.Formulario{
+		Nome: v("nome"), Descricao: v("descricao"), Data: v("data"), Local: v("local"),
+		Preco: v("preco"), Capacidade: v("capacidade"), LimitePorComprador: v("limite_por_comprador"),
+		VendasInicio: v("vendas_inicio"), VendasFim: v("vendas_fim"), Planilha: v("planilha"),
+	}
+}
+
+func (s *Servidor) criarEvento(w http.ResponseWriter, r *http.Request) {
+	f := lerFormulario(r)
+	id, err := s.eventos.Criar(r.Context(), f)
+	var erros evento.Erros
+	if errors.As(err, &erros) {
+		render(w, r, http.StatusUnprocessableEntity, paginaNovo(f, erros))
+		return
+	}
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	s.concluir(w, r, id, "Evento criado como rascunho.")
+}
+
+// concluir guarda o aviso e redireciona, para recarregar a página não reenviar.
+func (s *Servidor) concluir(w http.ResponseWriter, r *http.Request, id int64, aviso string) {
+	s.sessoes.Put(r.Context(), chaveAviso, aviso)
+	http.Redirect(w, r, "/eventos/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+// eventoDaRota carrega o evento do {id}; responde o erro e devolve false se falhar.
+func (s *Servidor) eventoDaRota(w http.ResponseWriter, r *http.Request) (evento.Evento, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return evento.Evento{}, false
+	}
+	e, err := s.eventos.Obter(r.Context(), id)
+	if err != nil {
+		falha(w, r, err)
+		return evento.Evento{}, false
+	}
+	return e, true
+}
+
+func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.eventoDaRota(w, r)
+	if !ok {
+		return
+	}
+	aviso := s.sessoes.PopString(r.Context(), chaveAviso)
+	render(w, r, http.StatusOK, paginaDetalhe(e, e.ParaFormulario(), nil, aviso))
+}
+
+func (s *Servidor) atualizarEvento(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.eventoDaRota(w, r)
+	if !ok {
+		return
+	}
+	f := lerFormulario(r)
+	s.responder(w, r, e, f, s.eventos.Atualizar(r.Context(), e.ID, f), "Alterações salvas.")
+}
+
+func (s *Servidor) publicarEvento(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.eventoDaRota(w, r)
+	if !ok {
+		return
+	}
+	s.responder(w, r, e, e.ParaFormulario(), s.eventos.Publicar(r.Context(), e.ID), "Evento publicado.")
+}
+
+func (s *Servidor) despublicarEvento(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.eventoDaRota(w, r)
+	if !ok {
+		return
+	}
+	s.responder(w, r, e, e.ParaFormulario(), s.eventos.VoltarParaRascunho(r.Context(), e.ID), "Evento voltou para rascunho.")
+}
+
+func (s *Servidor) responder(w http.ResponseWriter, r *http.Request, e evento.Evento, f evento.Formulario, err error, aviso string) {
+	var erros evento.Erros
+	if errors.As(err, &erros) {
+		render(w, r, http.StatusUnprocessableEntity, paginaDetalhe(e, f, erros, ""))
+		return
+	}
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	s.concluir(w, r, e.ID, aviso)
+}

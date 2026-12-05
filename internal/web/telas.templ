@@ -1,0 +1,167 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/evento"
+)
+
+func caminho(id int64, sufixo string) string {
+	return "/eventos/" + strconv.FormatInt(id, 10) + sufixo
+}
+
+func dataBR(e evento.Evento) string {
+	if e.Data == nil {
+		return "—"
+	}
+	return e.Data.In(evento.Fuso).Format("02/01/2006 15:04")
+}
+
+func precoBR(e evento.Evento) string {
+	if e.PrecoCentavos == nil {
+		return "—"
+	}
+	return dinheiro.Reais(*e.PrecoCentavos)
+}
+
+templ base(titulo string) {
+	<!DOCTYPE html>
+	<html lang="pt-BR">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ titulo } · Cobrança</title>
+			<link rel="stylesheet" href="/static/estilo.css"/>
+		</head>
+		<body>
+			{ children... }
+		</body>
+	</html>
+}
+
+templ painel(titulo string) {
+	@base(titulo) {
+		<div class="painel">
+			<nav class="menu">
+				<strong>Cobrança</strong>
+				<a href="/eventos">Eventos</a>
+				<form method="post" action="/logout">
+					<button type="submit">Sair</button>
+				</form>
+			</nav>
+			<main>
+				<h1>{ titulo }</h1>
+				{ children... }
+			</main>
+		</div>
+	}
+}
+
+templ paginaLogin(email, erro string) {
+	@base("Entrar") {
+		<main class="login">
+			<form class="cartao" method="post" action="/login">
+				<h1>Entrar</h1>
+				if erro != "" {
+					<p class="erro" role="alert">{ erro }</p>
+				}
+				<label>E-mail <input type="email" name="email" value={ email } required autofocus autocomplete="username"/></label>
+				<label>Senha <input type="password" name="senha" required autocomplete="current-password"/></label>
+				<button type="submit">Entrar</button>
+			</form>
+		</main>
+	}
+}
+
+templ paginaLista(eventos []evento.Evento) {
+	@painel("Eventos") {
+		<p><a class="botao" href="/eventos/novo">Novo evento</a></p>
+		<div class="cartao">
+			if len(eventos) == 0 {
+				<p>Nenhum evento cadastrado.</p>
+			} else {
+				<table>
+					<thead>
+						<tr><th>Nome</th><th>Data</th><th>Preço</th><th>Status</th></tr>
+					</thead>
+					<tbody>
+						for _, e := range eventos {
+							<tr>
+								<td><a href={ templ.SafeURL(caminho(e.ID, "")) }>{ e.Nome }</a></td>
+								<td>{ dataBR(e) }</td>
+								<td>{ precoBR(e) }</td>
+								<td><span class={ "selo", string(e.Status) }>{ string(e.Status) }</span></td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	}
+}
+
+templ campo(rotulo, nome, tipo, valor, dica string, erros evento.Erros) {
+	<label>
+		{ rotulo }
+		<input type={ tipo } name={ nome } value={ valor } placeholder={ dica }/>
+		@erroDoCampo(nome, erros)
+	</label>
+}
+
+templ erroDoCampo(nome string, erros evento.Erros) {
+	if erros[nome] != "" {
+		<span class="erro">{ erros[nome] }</span>
+	}
+}
+
+templ formulario(acao, botao string, f evento.Formulario, erros evento.Erros) {
+	<form class="cartao" method="post" action={ templ.SafeURL(acao) }>
+		if len(erros) > 0 {
+			<p class="erro" role="alert">Não foi possível concluir. Confira os campos marcados.</p>
+		}
+		@campo("Nome", "nome", "text", f.Nome, "", erros)
+		<label>
+			Descrição
+			<textarea name="descricao" rows="4">{ f.Descricao }</textarea>
+		</label>
+		@campo("Data e hora do evento", "data", "datetime-local", f.Data, "", erros)
+		@campo("Local", "local", "text", f.Local, "", erros)
+		@campo("Preço (R$)", "preco", "text", f.Preco, "100,00", erros)
+		@campo("Capacidade", "capacidade", "number", f.Capacidade, "", erros)
+		@campo("Limite por comprador", "limite_por_comprador", "number", f.LimitePorComprador, "", erros)
+		@campo("Início das vendas", "vendas_inicio", "datetime-local", f.VendasInicio, "", erros)
+		@campo("Fim das vendas", "vendas_fim", "datetime-local", f.VendasFim, "", erros)
+		@campo("Planilha (link ou ID)", "planilha", "text", f.Planilha, "https://docs.google.com/spreadsheets/d/…", erros)
+		<button type="submit">{ botao }</button>
+	</form>
+}
+
+templ paginaNovo(f evento.Formulario, erros evento.Erros) {
+	@painel("Novo evento") {
+		<p>Para salvar o rascunho basta o nome. Para publicar, tudo é obrigatório, menos a descrição. Horários de Brasília.</p>
+		@formulario("/eventos", "Salvar rascunho", f, erros)
+	}
+}
+
+templ paginaDetalhe(e evento.Evento, f evento.Formulario, erros evento.Erros, aviso string) {
+	@painel(e.Nome) {
+		if aviso != "" {
+			<p class="aviso" role="status">{ aviso }</p>
+		}
+		<div class="cartao linha">
+			<span class={ "selo", string(e.Status) }>{ string(e.Status) }</span>
+			if e.Status == evento.Publicado {
+				<form method="post" action={ templ.SafeURL(caminho(e.ID, "/rascunho")) }>
+					<button type="submit">Voltar para rascunho</button>
+				</form>
+			} else {
+				<form method="post" action={ templ.SafeURL(caminho(e.ID, "/publicar")) }>
+					<button type="submit">Publicar</button>
+				</form>
+				<small>Publica o que já está salvo.</small>
+			}
+		</div>
+		@formulario(caminho(e.ID, ""), "Salvar alterações", f, erros)
+	}
+}
