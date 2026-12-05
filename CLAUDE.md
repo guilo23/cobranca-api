@@ -3,6 +3,13 @@
 `roadmap.md` é a fonte da verdade. Implemente uma fase por vez, não invente regra
 de negócio (pergunte) e só marque a fase com os testes passando.
 
+## Fluxo de branches
+
+- Cada fase nova começa em uma branch própria, criada a partir da principal
+  (`main`), por exemplo `fase-2-sheets`.
+- A próxima fase só começa depois que a branch da fase atual for mesclada na
+  principal. Confira com `git branch --merged main` antes de começar.
+
 ## Comandos
 
 - `make test`: `go vet`, `go test ./...` e `go test -race ./...` (precisa do Docker)
