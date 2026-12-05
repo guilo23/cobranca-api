@@ -26,11 +26,15 @@ type ambiente struct {
 
 func montar(t *testing.T) ambiente {
 	t.Helper()
-	pool := testebanco.Migrado(t)
+	return montarCom(t, testebanco.Migrado(t), Opcoes{})
+}
+
+func montarCom(t *testing.T, pool *pgxpool.Pool, op Opcoes) ambiente {
+	t.Helper()
 	if err := auth.Novo(pool).Criar(context.Background(), "admin@exemplo.com", "Admin", "senha-correta"); err != nil {
 		t.Fatal(err)
 	}
-	srv := Novo(pool, false)
+	srv := Novo(pool, op)
 	t.Cleanup(srv.Fechar)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
@@ -105,7 +109,7 @@ func TestAcessoSemLoginRecusado(t *testing.T) {
 		recusado(t, resp, r.padrao)
 	}
 	// Tornar uma rota pública precisa ser uma decisão explícita.
-	if quer := []string{"GET /static/", "GET /login", "POST /login"}; !slices.Equal(publicas, quer) {
+	if quer := []string{"GET /static/", "GET /login", "POST /login", "POST /api/sincronizar"}; !slices.Equal(publicas, quer) {
 		t.Errorf("rotas públicas = %v", publicas)
 	}
 	if n := a.contarEventos(t); n != 0 {

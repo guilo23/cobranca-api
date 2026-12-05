@@ -10,8 +10,12 @@ func TestCarregar(t *testing.T) {
 		erro bool
 	}{
 		{"sem banco", map[string]string{}, Config{}, true},
-		{"padrões", map[string]string{"DATABASE_URL": "x"}, Config{"x", ":8080", true}, false},
-		{"explícito", map[string]string{"DATABASE_URL": "x", "HTTP_ADDR": ":9", "COOKIE_SECURE": "false"}, Config{"x", ":9", false}, false},
+		{"padrões", map[string]string{"DATABASE_URL": "x"}, Config{DatabaseURL: "x", HTTPAddr: ":8080", CookieSecure: true}, false},
+		{"explícito", map[string]string{"DATABASE_URL": "x", "HTTP_ADDR": ":9", "COOKIE_SECURE": "false"}, Config{DatabaseURL: "x", HTTPAddr: ":9"}, false},
+		{"sincronização", map[string]string{"DATABASE_URL": "x", "SYNC_TOKEN": "0123456789012345678901234567890a", "GOOGLE_CREDENTIALS_BASE64": "e30="},
+			Config{DatabaseURL: "x", HTTPAddr: ":8080", CookieSecure: true, SyncToken: "0123456789012345678901234567890a", GoogleCredenciais: "{}"}, false},
+		{"token curto", map[string]string{"DATABASE_URL": "x", "SYNC_TOKEN": "curto"}, Config{}, true},
+		{"base64 inválido", map[string]string{"DATABASE_URL": "x", "GOOGLE_CREDENTIALS_BASE64": "%%"}, Config{}, true},
 		{"booleano inválido", map[string]string{"DATABASE_URL": "x", "COOKIE_SECURE": "talvez"}, Config{}, true},
 	}
 	for _, c := range casos {

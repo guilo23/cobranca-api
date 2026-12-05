@@ -16,6 +16,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/auth"
 	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/sincronizacao"
 )
 
 //go:embed static
@@ -32,22 +33,34 @@ type Servidor struct {
 	eventos  *evento.Servico
 	sessoes  *scs.SessionManager
 	store    *pgxstore.PostgresStore
+	pool     *pgxpool.Pool
+	sinc     *sincronizacao.Servico // nil sem credencial do Google
+	token    string
+}
+
+type Opcoes struct {
+	CookieSecure  bool
+	Sincronizador *sincronizacao.Servico
+	SyncToken     string
 }
 
 // Novo monta o servidor. Chame Fechar ao encerrar.
-func Novo(pool *pgxpool.Pool, cookieSecure bool) *Servidor {
+func Novo(pool *pgxpool.Pool, op Opcoes) *Servidor {
 	store := pgxstore.New(pool)
 	sessoes := scs.New()
 	sessoes.Store = store
 	sessoes.Lifetime = duracao
 	sessoes.Cookie.HttpOnly = true
 	sessoes.Cookie.SameSite = http.SameSiteLaxMode
-	sessoes.Cookie.Secure = cookieSecure
+	sessoes.Cookie.Secure = op.CookieSecure
 	return &Servidor{
 		usuarios: auth.Novo(pool),
 		eventos:  evento.Novo(pool, time.Now),
 		sessoes:  sessoes,
 		store:    store,
+		pool:     pool,
+		sinc:     op.Sincronizador,
+		token:    op.SyncToken,
 	}
 }
 
@@ -66,7 +79,11 @@ func (s *Servidor) rotas() []rota {
 		{"GET /static/", true, http.FileServerFS(estaticos).ServeHTTP},
 		{"GET /login", true, s.telaLogin},
 		{"POST /login", true, s.entrar},
+		// Pública para o Apps Script; exige o token próprio.
+		{"POST /api/sincronizar", true, s.gatilho},
 		{"POST /logout", false, s.sair},
+		{"GET /sincronizacao", false, s.telaSincronizacao},
+		{"POST /sincronizacao/{id}", false, s.sincronizarAgora},
 		{"GET /{$}", false, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/eventos", http.StatusSeeOther)
 		}},

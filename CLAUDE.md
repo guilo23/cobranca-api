@@ -3,6 +3,11 @@
 `roadmap.md` é a fonte da verdade. Implemente uma fase por vez, não invente regra
 de negócio (pergunte) e só marque a fase com os testes passando.
 
+- `GLOSSARY.md`: vocabulário do domínio. Use esses termos no código e nas
+  mensagens, e evite os listados em _Avoid_.
+- `docs/adr/`: o porquê das decisões difíceis. Leia antes de mudar o que elas
+  cobrem; para mudar uma decisão, crie um ADR novo em vez de editar o antigo.
+
 ## Fluxo de branches
 
 - Cada fase nova começa em uma branch própria, criada a partir da principal
@@ -30,5 +35,8 @@ de negócio (pergunte) e só marque a fase com os testes passando.
   permite script nem estilo inline. HTMX ainda não foi incluído.
 - Os `*_templ.go` gerados vão para o git.
 - Testes junto com o código, contra Postgres real (`internal/testebanco`).
-  APIs externas ficam atrás de interfaces com falsos.
+  APIs externas ficam atrás de interfaces com falsos (ex.: `planilha.Leitor`).
+- Quem decide por vaga trava a linha do evento antes (`evento.Bloquear`).
+- A sincronização trava um advisory lock **antes** de ler a planilha; mantenha
+  essa ordem.
 - Segredos só em variáveis de ambiente; toda variável nova entra no `.env.example`.

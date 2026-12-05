@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,6 +25,8 @@ import (
 	"github.com/guilo23/cobranca-api/internal/auth"
 	"github.com/guilo23/cobranca-api/internal/banco"
 	"github.com/guilo23/cobranca-api/internal/config"
+	"github.com/guilo23/cobranca-api/internal/planilha"
+	"github.com/guilo23/cobranca-api/internal/sincronizacao"
 	"github.com/guilo23/cobranca-api/internal/web"
 )
 
@@ -58,7 +61,22 @@ func executar(args []string) error {
 		return criarUsuario(ctx, auth.Novo(pool), args[1:])
 	}
 
-	app := web.Novo(pool, cfg.CookieSecure)
+	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, SyncToken: cfg.SyncToken}
+	if cfg.GoogleCredenciais != "" {
+		leitor, err := planilha.NovoGoogle([]byte(cfg.GoogleCredenciais))
+		if err != nil {
+			return err
+		}
+		opcoes.Sincronizador = sincronizacao.Novo(pool, leitor, time.Now)
+		agendador, pararAgendador := context.WithCancel(ctx)
+		var wg sync.WaitGroup
+		wg.Go(func() { opcoes.Sincronizador.Agendar(agendador, 5*time.Minute) })
+		// Roda antes de pool.Close: espera a execução em andamento parar.
+		defer func() { pararAgendador(); wg.Wait() }()
+	} else {
+		slog.Warn("sincronização desligada: GOOGLE_CREDENTIALS_BASE64 não definida")
+	}
+	app := web.Novo(pool, opcoes)
 	defer app.Fechar()
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

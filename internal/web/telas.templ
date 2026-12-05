@@ -2,20 +2,26 @@ package web
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
 	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/sincronizacao"
 )
 
 func caminho(id int64, sufixo string) string {
 	return "/eventos/" + strconv.FormatInt(id, 10) + sufixo
 }
 
+func quando(t time.Time) string {
+	return t.In(evento.Fuso).Format("02/01/2006 15:04")
+}
+
 func dataBR(e evento.Evento) string {
 	if e.Data == nil {
 		return "—"
 	}
-	return e.Data.In(evento.Fuso).Format("02/01/2006 15:04")
+	return quando(*e.Data)
 }
 
 func precoBR(e evento.Evento) string {
@@ -46,6 +52,7 @@ templ painel(titulo string) {
 			<nav class="menu">
 				<strong>Cobrança</strong>
 				<a href="/eventos">Eventos</a>
+				<a href="/sincronizacao">Sincronização</a>
 				<form method="post" action="/logout">
 					<button type="submit">Sair</button>
 				</form>
@@ -163,5 +170,66 @@ templ paginaDetalhe(e evento.Evento, f evento.Formulario, erros evento.Erros, av
 			}
 		</div>
 		@formulario(caminho(e.ID, ""), "Salvar alterações", f, erros)
+	}
+}
+
+templ paginaSincronizacao(situacoes []sincronizacao.Situacao, ligada bool, aviso string) {
+	@painel("Sincronização") {
+		if aviso != "" {
+			<p class="aviso" role="status">{ aviso }</p>
+		}
+		if !ligada {
+			<p class="erro" role="alert">Sincronização desligada: falta a variável GOOGLE_CREDENTIALS_BASE64.</p>
+		}
+		if len(situacoes) == 0 {
+			<div class="cartao"><p>Nenhum evento publicado.</p></div>
+		}
+		for _, s := range situacoes {
+			<section class="cartao">
+				<h2><a href={ templ.SafeURL(caminho(s.EventoID, "")) }>{ s.Nome }</a></h2>
+				if s.ExecutadaEm == nil {
+					<p>Ainda não sincronizado.</p>
+				} else {
+					<p>Última execução: { quando(*s.ExecutadaEm) } ({ s.Origem }).</p>
+				}
+				if s.Falha != "" {
+					<p class="erro">Falhou: { s.Falha }</p>
+				} else if s.ExecutadaEm != nil {
+					<p>
+						Novas: { strconv.Itoa(s.Novas) } · Atualizadas: { strconv.Itoa(s.Atualizadas) } · Canceladas: { strconv.Itoa(s.Canceladas) }
+					</p>
+				}
+				<p>Vendas importadas no total: { strconv.Itoa(s.TotalDeVenda) }</p>
+				if !s.Publicado {
+					<p>Em rascunho: a sincronização está pausada.</p>
+				} else if ligada {
+					<form method="post" action={ templ.SafeURL("/sincronizacao/" + strconv.FormatInt(s.EventoID, 10)) }>
+						<button type="submit">Sincronizar agora</button>
+					</form>
+				}
+				if len(s.Erros) > 0 {
+					<h3>Linhas com erro</h3>
+					<table>
+						<thead><tr><th>Linha</th><th>id</th><th>Motivo</th></tr></thead>
+						<tbody>
+							for _, e := range s.Erros {
+								<tr><td>{ strconv.Itoa(e.Linha) }</td><td>{ e.LinhaID }</td><td>{ e.Motivo }</td></tr>
+							}
+						</tbody>
+					</table>
+				}
+				if len(s.Alertas) > 0 {
+					<h3>Alertas</h3>
+					<table>
+						<thead><tr><th>Quando</th><th>id</th><th>Alerta</th></tr></thead>
+						<tbody>
+							for _, a := range s.Alertas {
+								<tr><td>{ quando(a.CriadoEm) }</td><td>{ a.LinhaID }</td><td>{ a.Mensagem }</td></tr>
+							}
+						</tbody>
+					</table>
+				}
+			</section>
+		}
 	}
 }
