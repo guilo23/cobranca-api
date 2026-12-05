@@ -72,6 +72,10 @@ _Avoid_: Estorno, expiração (que é outro desfecho)
 Encerramento, só por ação do admin, de uma venda que ainda não teve nenhum pagamento. Libera as vagas.
 _Avoid_: Cancelamento
 
+**Rejeição**:
+Recusa, pelo admin e com motivo, de uma venda ainda não aprovada. Libera as vagas.
+_Avoid_: Cancelamento, expiração
+
 **Reembolso**:
 Devolução de dinheiro ao comprador, total ou parcial. É um fato registrado à parte do cancelamento.
 _Avoid_: Cancelamento

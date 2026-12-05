@@ -292,7 +292,7 @@ func TestLimiteECapacidade(t *testing.T) {
 		t.Fatalf("vendas = %s", got)
 	}
 	for _, status := range []string{"rejeitada", "expirada"} {
-		a.executar("UPDATE vendas SET status = '" + status + "' WHERE linha_id = '5'")
+		a.executar("UPDATE vendas SET status = '" + status + "', motivo_rejeicao = nullif('" + status + "', 'expirada') WHERE linha_id = '5'")
 		a.planilha(linha("3", cpfA, 1), linha("2", cpfA, 2), linha("5", cpfB, 2), linha("novo-"+status, cpfC, 2))
 		a.esperar(R{Novas: 1})
 		a.executar("DELETE FROM vendas WHERE linha_id LIKE 'novo-%'")

@@ -1,0 +1,198 @@
+package web
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/guilo23/cobranca-api/internal/aprovacao"
+	"github.com/guilo23/cobranca-api/internal/venda"
+)
+
+// recados são as mensagens que uma ação deixa para a próxima tela.
+type recados struct {
+	Aviso, Recusa, Link string
+}
+
+func (s *Servidor) lerRecados(r *http.Request) recados {
+	ctx := r.Context()
+	return recados{
+		Aviso:  s.sessoes.PopString(ctx, chaveAviso),
+		Recusa: s.sessoes.PopString(ctx, chaveRecusa),
+		Link:   s.sessoes.PopString(ctx, chaveLink),
+	}
+}
+
+// voltar trata o resultado de uma ação sobre a venda e redireciona.
+func (s *Servidor) voltar(w http.ResponseWriter, r *http.Request, destino string, err error, aviso string) {
+	if recusa, ok := errors.AsType[aprovacao.Recusa](err); ok {
+		s.sessoes.Put(r.Context(), chaveRecusa, recusa.Error())
+	} else if err != nil {
+		falha(w, r, err)
+		return
+	} else {
+		s.sessoes.Put(r.Context(), chaveAviso, aviso)
+	}
+	http.Redirect(w, r, destino, http.StatusSeeOther)
+}
+
+// guardarLink só mostra o link no ambiente local, enquanto não há e-mail.
+func (s *Servidor) guardarLink(r *http.Request, vendaID int64, token string) {
+	if !s.links || token == "" {
+		return
+	}
+	link := "/formulario/" + token
+	slog.Info("link do formulário", "venda", vendaID, "link", link)
+	s.sessoes.Put(r.Context(), chaveLink, link)
+}
+
+func vendaDaRota(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return 0, false
+	}
+	return id, true
+}
+
+func (s *Servidor) telaAprovacoes(w http.ResponseWriter, r *http.Request) {
+	pendentes, err := s.vendas.Listar(r.Context(), venda.Pendente)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaAprovacoes(pendentes, s.lerRecados(r)))
+}
+
+func (s *Servidor) aprovarVenda(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	token, err := s.vendas.Aprovar(r.Context(), id)
+	if err == nil {
+		s.guardarLink(r, id, token)
+	}
+	s.voltar(w, r, "/aprovacoes", err, "Venda aprovada. O formulário dos titulares está liberado.")
+}
+
+func (s *Servidor) rejeitarVenda(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	err := s.vendas.Rejeitar(r.Context(), id, r.PostFormValue("motivo"))
+	s.voltar(w, r, "/aprovacoes", err, "Venda rejeitada.")
+}
+
+func (s *Servidor) telaCobrancas(w http.ResponseWriter, r *http.Request) {
+	semTitulares, err := s.vendas.Listar(r.Context(), venda.AguardandoTitulares)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	semPagamento, err := s.vendas.Listar(r.Context(), venda.AguardandoPagamento)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaCobrancas(semTitulares, semPagamento, s.lerRecados(r)))
+}
+
+func (s *Servidor) reenviarFormulario(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	token, err := s.vendas.ReenviarFormulario(r.Context(), id)
+	if err == nil {
+		s.guardarLink(r, id, token)
+	}
+	s.voltar(w, r, "/cobrancas", err, "Link novo gerado. O anterior deixou de valer.")
+}
+
+func (s *Servidor) telaExpirar(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.vendas.Obter(r.Context(), id)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaExpirar(v))
+}
+
+func (s *Servidor) expirarVenda(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	s.voltar(w, r, "/cobrancas", s.vendas.Expirar(r.Context(), id), "Venda expirada. As vagas foram liberadas.")
+}
+
+// telaTitulares é o estado da tela do formulário do comprador.
+type telaTitulares struct {
+	Form    aprovacao.Formulario
+	Valores []aprovacao.Titular
+	Erros   aprovacao.Erros
+}
+
+func (t telaTitulares) valor(i int) aprovacao.Titular {
+	if i < len(t.Valores) {
+		return t.Valores[i]
+	}
+	return aprovacao.Titular{}
+}
+
+func (s *Servidor) telaFormulario(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	f, err := s.vendas.AbrirFormulario(r.Context(), r.PathValue("token"))
+	if errors.Is(err, aprovacao.ErrLinkInvalido) {
+		render(w, r, http.StatusNotFound, paginaLinkInvalido())
+		return
+	}
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaFormulario(r.PathValue("token"), telaTitulares{Form: f}))
+}
+
+func (s *Servidor) enviarFormulario(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	token := r.PathValue("token")
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "formulário inválido", http.StatusBadRequest)
+		return
+	}
+	nomes, cpfs := r.PostForm["nome"], r.PostForm["cpf"]
+	titulares := make([]aprovacao.Titular, max(len(nomes), len(cpfs)))
+	for i := range titulares {
+		if i < len(nomes) {
+			titulares[i].Nome = nomes[i]
+		}
+		if i < len(cpfs) {
+			titulares[i].CPF = cpfs[i]
+		}
+	}
+	err := s.vendas.EnviarTitulares(r.Context(), token, titulares)
+	if erros, ok := errors.AsType[aprovacao.Erros](err); ok {
+		var f aprovacao.Formulario
+		if f, err = s.vendas.AbrirFormulario(r.Context(), token); err == nil {
+			render(w, r, http.StatusUnprocessableEntity, paginaFormulario(token, telaTitulares{f, titulares, erros}))
+			return
+		}
+	}
+	if errors.Is(err, aprovacao.ErrLinkInvalido) {
+		render(w, r, http.StatusNotFound, paginaLinkInvalido())
+		return
+	}
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaTitularesRecebidos())
+}

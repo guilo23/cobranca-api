@@ -61,6 +61,12 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 ## Regras
 - Vendas ativas contam no limite e na capacidade; rejeitada, expirada ou cancelada libera a vaga.
 - Formulário: token aleatório, link de 24h, uso único. A venda NÃO expira sozinha: só o admin expira. Reenviar gera token novo e invalida o anterior.
+- Aprovar e rejeitar valem só para venda pendente; a rejeição exige motivo. Evento em rascunho não aprova; o período de vendas não conta na aprovação.
+- Expirar vale para venda aguardando titulares ou aguardando o 1º pagamento, com confirmação.
+- O CPF do titular fica reservado no evento desde o envio do formulário, enquanto a venda estiver ativa. Em outro evento, o mesmo CPF é aceito.
+- Formulário com erro não consome o link. Linha apagada na planilha antes da aprovação continua cancelando a venda.
+- Até a Fase 5 (Gmail), as 24h do link contam da geração, e `MOSTRAR_LINKS=true` (só ambiente local) mostra o link no painel e no log.
+- A cobrança (parcelas) é criada na Fase 4, inclusive para as vendas que já estiverem aguardando pagamento.
 - Cobrança = conjunto das parcelas de uma venda, criada quando o comprador envia os titulares. Vocabulário em `GLOSSARY.md`.
 - Centavos restantes na 1ª parcela. Mínimo por QR de R$ 1,00 (confirmar no sandbox).
 - A 1ª parcela (ou o pagamento à vista, e o cartão) não tem vencimento, multa nem juros; sem pagamento, o admin expira a venda.
@@ -113,7 +119,7 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 
 - [x] 1. Base, migrations, login e cadastro de eventos. Testes: banco vazio sobe; validações do evento; acesso sem login recusado.
 - [x] 2. Sheets. Testes: não duplica; linhas inválidas com motivo; limite e capacidade com concorrência.
-- [ ] 3. Aprovação e formulário. Testes: aprovação dupla gera um efeito; aprovação concorrente com a sincronização não perde a venda; token expirado ou usado recusado; venda não expira sozinha; CPF de titular repetido (inclusive em formulários simultâneos) recusado.
+- [x] 3. Aprovação e formulário. Testes: aprovação dupla gera um efeito; aprovação concorrente com a sincronização não perde a venda; token expirado ou usado recusado; venda não expira sozinha; CPF de titular repetido (inclusive em formulários simultâneos) recusado.
 - [ ] 4. PagBank e webhooks. Testes: soma das parcelas = total; timeout pode deixar pedido órfão no PagBank, mas não duplica a parcela; mesmo QR reaproveitado no dia; webhook repetido ou fora de ordem; webhook perdido recuperado pela consulta; QR vencido pago não quita e gera alerta; chargeback bloqueia.
 - [ ] 5. Gmail com fila. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
 - [ ] 6. Parcelas, atraso e cancelamento. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; e-mail 3 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.

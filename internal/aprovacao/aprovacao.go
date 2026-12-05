@@ -1,0 +1,202 @@
+// Package aprovacao cuida da venda entre a importação e o 1º pagamento:
+// aprovar ou rejeitar, o formulário dos titulares, o reenvio do link e a
+// expiração.
+//
+// Toda ação trava a linha do evento antes da venda (evento.Bloquear), na mesma
+// ordem da sincronização. Assim as duas não passam uma por cima da outra, e o
+// CPF de um titular não é aceito em dois formulários ao mesmo tempo.
+package aprovacao
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/venda"
+)
+
+// Validade do link do formulário. Enquanto não há envio de e-mail (Fase 5),
+// conta da geração do link.
+const Validade = 24 * time.Hour
+
+var ErrNaoEncontrada = errors.New("venda não encontrada")
+
+// Recusa explica por que a ação não foi feita. Pode ser mostrada no painel.
+type Recusa string
+
+func (r Recusa) Error() string { return string(r) }
+
+type Servico struct {
+	pool    *pgxpool.Pool
+	eventos *evento.Servico
+	agora   func() time.Time
+}
+
+// Novo recebe o relógio para os testes poderem controlar o tempo.
+func Novo(pool *pgxpool.Pool, agora func() time.Time) *Servico {
+	return &Servico{pool, evento.Novo(pool, agora), agora}
+}
+
+// travar trava o evento e, depois, a venda.
+func travar(ctx context.Context, tx pgx.Tx, vendaID int64) (evento.Evento, venda.Status, error) {
+	var eventoID int64
+	err := tx.QueryRow(ctx, "SELECT evento_id FROM vendas WHERE id = $1", vendaID).Scan(&eventoID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return evento.Evento{}, "", ErrNaoEncontrada
+	}
+	if err != nil {
+		return evento.Evento{}, "", err
+	}
+	e, err := evento.Bloquear(ctx, tx, eventoID)
+	if err != nil {
+		return evento.Evento{}, "", err
+	}
+	var st venda.Status
+	err = tx.QueryRow(ctx, "SELECT status FROM vendas WHERE id = $1 FOR UPDATE", vendaID).Scan(&st)
+	return e, st, err
+}
+
+func jaEsta(st venda.Status) error {
+	return Recusa(fmt.Sprintf("Nada foi feito: a venda está %s.", st.Texto()))
+}
+
+// Aprovar libera a venda para o formulário dos titulares e devolve o token do
+// link. Uma segunda aprovação não tem efeito e devolve Recusa.
+func (s *Servico) Aprovar(ctx context.Context, vendaID int64) (token string, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		e, st, err := travar(ctx, tx, vendaID)
+		if err != nil {
+			return err
+		}
+		if st != venda.Pendente {
+			return jaEsta(st)
+		}
+		if e.Status != evento.Publicado {
+			return Recusa("O evento está em rascunho. Publique-o para aprovar vendas.")
+		}
+		token, err = s.novoFormulario(ctx, tx, vendaID)
+		return err
+	})
+	return token, err
+}
+
+// Rejeitar encerra uma venda pendente, com motivo. Libera as vagas.
+func (s *Servico) Rejeitar(ctx context.Context, vendaID int64, motivo string) error {
+	motivo = strings.TrimSpace(motivo)
+	if motivo == "" {
+		return Recusa("Informe o motivo da rejeição.")
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, st, err := travar(ctx, tx, vendaID)
+		if err != nil {
+			return err
+		}
+		if st != venda.Pendente {
+			return jaEsta(st)
+		}
+		_, err = tx.Exec(ctx, `UPDATE vendas SET status = 'rejeitada', motivo_rejeicao = $2,
+			atualizado_em = now() WHERE id = $1`, vendaID, motivo)
+		return err
+	})
+}
+
+// ReenviarFormulario gera um token novo, o que invalida o anterior.
+func (s *Servico) ReenviarFormulario(ctx context.Context, vendaID int64) (token string, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, st, err := travar(ctx, tx, vendaID)
+		if err != nil {
+			return err
+		}
+		if st != venda.AguardandoTitulares {
+			return jaEsta(st)
+		}
+		token, err = s.novoFormulario(ctx, tx, vendaID)
+		return err
+	})
+	return token, err
+}
+
+// Expirar encerra, por decisão do admin, uma venda sem nenhum pagamento.
+// Libera as vagas e o CPF dos titulares, e desliga o link do formulário.
+// A venda nunca expira sozinha.
+func (s *Servico) Expirar(ctx context.Context, vendaID int64) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, st, err := travar(ctx, tx, vendaID)
+		if err != nil {
+			return err
+		}
+		if st != venda.AguardandoTitulares && st != venda.AguardandoPagamento {
+			return jaEsta(st)
+		}
+		_, err = tx.Exec(ctx, `UPDATE vendas SET status = 'expirada', formulario_token_hash = NULL,
+			formulario_valido_ate = NULL, atualizado_em = now() WHERE id = $1`, vendaID)
+		return err
+	})
+}
+
+// novoFormulario grava o hash de um token novo; o token só existe na resposta.
+func (s *Servico) novoFormulario(ctx context.Context, tx pgx.Tx, vendaID int64) (string, error) {
+	token := rand.Text()
+	_, err := tx.Exec(ctx, `UPDATE vendas SET status = 'aguardando_titulares', formulario_token_hash = $2,
+		formulario_valido_ate = $3, atualizado_em = now() WHERE id = $1`,
+		vendaID, hash(token), s.agora().Add(Validade))
+	return token, err
+}
+
+func hash(token string) []byte {
+	h := sha256.Sum256([]byte(token))
+	return h[:]
+}
+
+// Resumo é a venda como aparece nas listas do painel.
+type Resumo struct {
+	ID                 int64
+	EventoID           int64
+	Evento             string
+	LinhaID            string
+	Comprador, CPF     string
+	Email, Telefone    string
+	Quantidade         int
+	ValorTotalCentavos int64
+	Metodo             string
+	Parcelas           *int
+	Status             venda.Status
+	FormularioValido   *time.Time
+	AtualizadoEm       time.Time
+}
+
+const consultaResumo = `SELECT v.id, v.evento_id, e.nome, v.linha_id, v.nome, c.cpf,
+	v.email, v.telefone, v.quantidade, v.valor_total_centavos, v.metodo, v.parcelas, v.status,
+	v.formulario_valido_ate, v.atualizado_em
+	FROM vendas v JOIN eventos e ON e.id = v.evento_id JOIN clientes c ON c.id = v.cliente_id
+	WHERE `
+
+// Listar devolve as vendas com o status pedido, das mais antigas para as mais novas.
+func (s *Servico) Listar(ctx context.Context, st venda.Status) ([]Resumo, error) {
+	linhas, err := s.pool.Query(ctx, consultaResumo+`v.status = $1 ORDER BY v.id`, st)
+	if err != nil {
+		return nil, fmt.Errorf("listar vendas: %w", err)
+	}
+	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Resumo])
+}
+
+// Obter devolve uma venda pelo id.
+func (s *Servico) Obter(ctx context.Context, vendaID int64) (Resumo, error) {
+	linhas, err := s.pool.Query(ctx, consultaResumo+`v.id = $1`, vendaID)
+	if err != nil {
+		return Resumo{}, err
+	}
+	r, err := pgx.CollectExactlyOneRow(linhas, pgx.RowToStructByPos[Resumo])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Resumo{}, ErrNaoEncontrada
+	}
+	return r, err
+}

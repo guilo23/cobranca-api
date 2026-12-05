@@ -14,6 +14,7 @@ import (
 	"github.com/alexedwards/scs/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guilo23/cobranca-api/internal/aprovacao"
 	"github.com/guilo23/cobranca-api/internal/auth"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/sincronizacao"
@@ -25,23 +26,28 @@ var estaticos embed.FS
 const (
 	chaveUsuario = "usuario_id"
 	chaveAviso   = "aviso"
+	chaveRecusa  = "recusa"
+	chaveLink    = "link"
 	duracao      = 12 * time.Hour
 )
 
 type Servidor struct {
 	usuarios *auth.Usuarios
 	eventos  *evento.Servico
+	vendas   *aprovacao.Servico
 	sessoes  *scs.SessionManager
 	store    *pgxstore.PostgresStore
 	pool     *pgxpool.Pool
 	sinc     *sincronizacao.Servico // nil sem credencial do Google
 	token    string
+	links    bool // mostra o link do formulário no painel e no log
 }
 
 type Opcoes struct {
 	CookieSecure  bool
 	Sincronizador *sincronizacao.Servico
 	SyncToken     string
+	MostrarLinks  bool
 }
 
 // Novo monta o servidor. Chame Fechar ao encerrar.
@@ -56,11 +62,13 @@ func Novo(pool *pgxpool.Pool, op Opcoes) *Servidor {
 	return &Servidor{
 		usuarios: auth.Novo(pool),
 		eventos:  evento.Novo(pool, time.Now),
+		vendas:   aprovacao.Novo(pool, time.Now),
 		sessoes:  sessoes,
 		store:    store,
 		pool:     pool,
 		sinc:     op.Sincronizador,
 		token:    op.SyncToken,
+		links:    op.MostrarLinks,
 	}
 }
 
@@ -81,6 +89,9 @@ func (s *Servidor) rotas() []rota {
 		{"POST /login", true, s.entrar},
 		// Pública para o Apps Script; exige o token próprio.
 		{"POST /api/sincronizar", true, s.gatilho},
+		// Do comprador; protegidas pelo token do link.
+		{"GET /formulario/{token}", true, s.telaFormulario},
+		{"POST /formulario/{token}", true, s.enviarFormulario},
 		{"POST /logout", false, s.sair},
 		{"GET /sincronizacao", false, s.telaSincronizacao},
 		{"POST /sincronizacao/{id}", false, s.sincronizarAgora},
@@ -94,6 +105,13 @@ func (s *Servidor) rotas() []rota {
 		{"POST /eventos/{id}", false, s.atualizarEvento},
 		{"POST /eventos/{id}/publicar", false, s.publicarEvento},
 		{"POST /eventos/{id}/rascunho", false, s.despublicarEvento},
+		{"GET /aprovacoes", false, s.telaAprovacoes},
+		{"POST /vendas/{id}/aprovar", false, s.aprovarVenda},
+		{"POST /vendas/{id}/rejeitar", false, s.rejeitarVenda},
+		{"GET /cobrancas", false, s.telaCobrancas},
+		{"POST /vendas/{id}/reenviar-formulario", false, s.reenviarFormulario},
+		{"GET /vendas/{id}/expirar", false, s.telaExpirar},
+		{"POST /vendas/{id}/expirar", false, s.expirarVenda},
 	}
 }
 
@@ -140,7 +158,7 @@ func render(w http.ResponseWriter, r *http.Request, status int, c templ.Componen
 }
 
 func falha(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, evento.ErrNaoEncontrado) {
+	if errors.Is(err, evento.ErrNaoEncontrado) || errors.Is(err, aprovacao.ErrNaoEncontrada) {
 		http.NotFound(w, r)
 		return
 	}

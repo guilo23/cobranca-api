@@ -61,7 +61,7 @@ func executar(args []string) error {
 		return criarUsuario(ctx, auth.Novo(pool), args[1:])
 	}
 
-	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, SyncToken: cfg.SyncToken}
+	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, SyncToken: cfg.SyncToken, MostrarLinks: cfg.MostrarLinks}
 	if cfg.GoogleCredenciais != "" {
 		leitor, err := planilha.NovoGoogle([]byte(cfg.GoogleCredenciais))
 		if err != nil {

@@ -16,6 +16,8 @@ func TestCarregar(t *testing.T) {
 			Config{DatabaseURL: "x", HTTPAddr: ":8080", CookieSecure: true, SyncToken: "0123456789012345678901234567890a", GoogleCredenciais: "{}"}, false},
 		{"token curto", map[string]string{"DATABASE_URL": "x", "SYNC_TOKEN": "curto"}, Config{}, true},
 		{"base64 inválido", map[string]string{"DATABASE_URL": "x", "GOOGLE_CREDENTIALS_BASE64": "%%"}, Config{}, true},
+		{"links", map[string]string{"DATABASE_URL": "x", "MOSTRAR_LINKS": "true"}, Config{DatabaseURL: "x", HTTPAddr: ":8080", CookieSecure: true, MostrarLinks: true}, false},
+		{"links inválido", map[string]string{"DATABASE_URL": "x", "MOSTRAR_LINKS": "sim"}, Config{}, true},
 		{"booleano inválido", map[string]string{"DATABASE_URL": "x", "COOKIE_SECURE": "talvez"}, Config{}, true},
 	}
 	for _, c := range casos {

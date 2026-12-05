@@ -15,6 +15,9 @@ type Config struct {
 	// Opcionais: sem eles o gatilho e a sincronização ficam desligados.
 	SyncToken         string
 	GoogleCredenciais string // JSON da conta de serviço
+	// Só em ambiente local: mostra no painel e no log o link do formulário,
+	// enquanto não há envio de e-mail.
+	MostrarLinks bool
 }
 
 // Carregar recebe a função de leitura (os.Getenv em produção).
@@ -36,6 +39,13 @@ func Carregar(env func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("COOKIE_SECURE inválida: %q", v)
 		}
 		c.CookieSecure = b
+	}
+	if v := env("MOSTRAR_LINKS"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("MOSTRAR_LINKS inválida: %q", v)
+		}
+		c.MostrarLinks = b
 	}
 	if c.SyncToken = env("SYNC_TOKEN"); c.SyncToken != "" && len(c.SyncToken) < 32 {
 		return Config{}, errors.New("SYNC_TOKEN precisa ter pelo menos 32 caracteres")

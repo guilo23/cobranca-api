@@ -3,6 +3,7 @@ package venda
 
 import (
 	"context"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -21,7 +22,10 @@ const (
 	Cancelada           Status = "cancelada"
 )
 
-// Só vendas ativas ocupam vaga.
+// Texto é o status para mostrar na tela.
+func (s Status) Texto() string { return strings.ReplaceAll(string(s), "_", " ") }
+
+// Só vendas ativas ocupam vaga e reservam o CPF dos titulares.
 const ativas = "status NOT IN ('rejeitada', 'expirada', 'cancelada')"
 
 // Consulta é satisfeita por pgx.Tx e pelo pool.
@@ -45,6 +49,15 @@ func OcupadasPorCPF(ctx context.Context, q Consulta, eventoID int64, cpf string,
 		JOIN clientes c ON c.id = v.cliente_id
 		WHERE v.evento_id = $1 AND c.cpf = $2 AND v.id <> $3 AND v.`+ativas, eventoID, cpf, fora).Scan(&n)
 	return n, err
+}
+
+// TitularesEmUso devolve, dentre os CPFs, os que já são titulares de outra
+// venda ativa do mesmo evento. Chame com a linha do evento bloqueada.
+func TitularesEmUso(ctx context.Context, q Consulta, eventoID int64, cpfs []string, fora int64) (usados []string, err error) {
+	err = q.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT t.cpf), '{}') FROM titulares t
+		JOIN vendas v ON v.id = t.venda_id
+		WHERE v.evento_id = $1 AND t.cpf = ANY($2) AND v.id <> $3 AND v.`+ativas, eventoID, cpfs, fora).Scan(&usados)
+	return usados, err
 }
 
 // Existe diz se o evento tem alguma venda, ativa ou não.

@@ -1,0 +1,193 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/guilo23/cobranca-api/internal/aprovacao"
+	"github.com/guilo23/cobranca-api/internal/dinheiro"
+)
+
+func rotaVenda(id int64, sufixo string) string {
+	return "/vendas/" + strconv.FormatInt(id, 10) + sufixo
+}
+
+func metodoTexto(v aprovacao.Resumo) string {
+	switch {
+	case v.Metodo == "cartao":
+		return "Cartão"
+	case v.Parcelas != nil && *v.Parcelas > 1:
+		return "Pix em " + strconv.Itoa(*v.Parcelas) + "x"
+	default:
+		return "Pix à vista"
+	}
+}
+
+func ingressos(n int) string {
+	if n == 1 {
+		return "1 ingresso"
+	}
+	return strconv.Itoa(n) + " ingressos"
+}
+
+templ mostrarRecados(rc recados) {
+	if rc.Aviso != "" {
+		<p class="aviso" role="status">{ rc.Aviso }</p>
+	}
+	if rc.Recusa != "" {
+		<p class="erro alerta" role="alert">{ rc.Recusa }</p>
+	}
+	if rc.Link != "" {
+		<p class="aviso" role="status">
+			Link do formulário (só no ambiente local): <a href={ templ.SafeURL(rc.Link) }>{ rc.Link }</a>
+		</p>
+	}
+}
+
+templ resumoDaVenda(v aprovacao.Resumo) {
+	<p>
+		<strong>{ v.Comprador }</strong> · CPF { v.CPF } · { v.Email } · { v.Telefone }
+	</p>
+	<p>
+		<a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a> · linha { v.LinhaID } ·
+		{ ingressos(v.Quantidade) } · { dinheiro.Reais(v.ValorTotalCentavos) } · { metodoTexto(v) }
+	</p>
+}
+
+templ paginaAprovacoes(pendentes []aprovacao.Resumo, rc recados) {
+	@painel("Aprovações") {
+		@mostrarRecados(rc)
+		if len(pendentes) == 0 {
+			<div class="cartao"><p>Nenhuma venda aguardando aprovação.</p></div>
+		}
+		for _, v := range pendentes {
+			<section class="cartao">
+				@resumoDaVenda(v)
+				<div class="acoes">
+					<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/aprovar")) }>
+						<button type="submit">Aprovar</button>
+					</form>
+					<form class="linha" method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/rejeitar")) }>
+						<input type="text" name="motivo" placeholder="Motivo da rejeição" aria-label="Motivo da rejeição" required/>
+						<button class="perigo" type="submit">Rejeitar</button>
+					</form>
+				</div>
+			</section>
+		}
+	}
+}
+
+templ paginaCobrancas(semTitulares, semPagamento []aprovacao.Resumo, rc recados) {
+	@painel("Cobranças") {
+		@mostrarRecados(rc)
+		<h2>Formulários pendentes</h2>
+		if len(semTitulares) == 0 {
+			<div class="cartao"><p>Nenhuma venda aguardando os titulares.</p></div>
+		}
+		for _, v := range semTitulares {
+			<section class="cartao">
+				@resumoDaVenda(v)
+				if v.FormularioValido != nil {
+					<p>Link válido até { quando(*v.FormularioValido) }.</p>
+				}
+				<div class="acoes">
+					<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/reenviar-formulario")) }>
+						<button type="submit">Reenviar link</button>
+					</form>
+					<a class="botao perigo" href={ templ.SafeURL(rotaVenda(v.ID, "/expirar")) }>Expirar venda</a>
+				</div>
+			</section>
+		}
+		<h2>Aguardando 1º pagamento</h2>
+		if len(semPagamento) == 0 {
+			<div class="cartao"><p>Nenhuma venda aguardando o 1º pagamento.</p></div>
+		}
+		for _, v := range semPagamento {
+			<section class="cartao">
+				@resumoDaVenda(v)
+				<div class="acoes">
+					<a class="botao perigo" href={ templ.SafeURL(rotaVenda(v.ID, "/expirar")) }>Expirar venda</a>
+				</div>
+			</section>
+		}
+	}
+}
+
+templ paginaExpirar(v aprovacao.Resumo) {
+	@painel("Expirar venda") {
+		<section class="cartao">
+			@resumoDaVenda(v)
+			<p>A venda será encerrada e as vagas, liberadas. O link do formulário deixa de valer. Não há como desfazer.</p>
+			<div class="acoes">
+				<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/expirar")) }>
+					<button class="perigo" type="submit">Confirmar expiração</button>
+				</form>
+				<a href="/cobrancas">Voltar</a>
+			</div>
+		</section>
+	}
+}
+
+templ publica(titulo string) {
+	@base(titulo) {
+		<main class="publico">
+			{ children... }
+		</main>
+	}
+}
+
+templ paginaFormulario(token string, t telaTitulares) {
+	@publica("Titulares dos ingressos") {
+		<form class="cartao" method="post" action={ templ.SafeURL("/formulario/" + token) }>
+			<h1>{ t.Form.Evento.Nome }</h1>
+			<p>{ dataBR(t.Form.Evento) } · { t.Form.Evento.Local }</p>
+			<p>
+				Olá, { t.Form.Comprador }. Informe o nome e o CPF de quem vai usar cada ingresso.
+				Cada CPF pode ter só um ingresso neste evento.
+			</p>
+			<p><small>Este link vale até { quando(t.Form.ValidoAte) } e só pode ser enviado uma vez.</small></p>
+			if t.Erros["geral"] != "" {
+				<p class="erro" role="alert">{ t.Erros["geral"] }</p>
+			} else if len(t.Erros) > 0 {
+				<p class="erro" role="alert">Não foi possível enviar. Confira os campos marcados.</p>
+			}
+			for i := range t.Form.Quantidade {
+				<fieldset>
+					<legend>Ingresso { strconv.Itoa(i + 1) }</legend>
+					<label>
+						Nome completo
+						<input type="text" name="nome" value={ t.valor(i).Nome } required autocomplete="off"/>
+						if msg := t.Erros["nome."+strconv.Itoa(i)]; msg != "" {
+							<span class="erro">{ msg }</span>
+						}
+					</label>
+					<label>
+						CPF
+						<input type="text" name="cpf" value={ t.valor(i).CPF } inputmode="numeric" required autocomplete="off" placeholder="000.000.000-00"/>
+						if msg := t.Erros["cpf."+strconv.Itoa(i)]; msg != "" {
+							<span class="erro">{ msg }</span>
+						}
+					</label>
+				</fieldset>
+			}
+			<button type="submit">Enviar titulares</button>
+		</form>
+	}
+}
+
+templ paginaLinkInvalido() {
+	@publica("Link inválido") {
+		<section class="cartao">
+			<h1>Link inválido ou expirado</h1>
+			<p>Este link não vale mais. Se você ainda precisa informar os titulares, fale com quem fez a sua venda para receber um link novo.</p>
+		</section>
+	}
+}
+
+templ paginaTitularesRecebidos() {
+	@publica("Titulares recebidos") {
+		<section class="cartao">
+			<h1>Titulares recebidos</h1>
+			<p>Obrigado! Em breve você recebe por e-mail as instruções de pagamento.</p>
+		</section>
+	}
+}

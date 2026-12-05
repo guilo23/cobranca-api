@@ -23,6 +23,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       SYNC_TOKEN: ${SYNC_TOKEN:-}
       GOOGLE_CREDENTIALS_BASE64: ${GOOGLE_CREDENTIALS_BASE64:-}
+      MOSTRAR_LINKS: ${MOSTRAR_LINKS:-false}
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     depends_on:
