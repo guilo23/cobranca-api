@@ -2,7 +2,6 @@
 package config
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -14,9 +13,9 @@ type Config struct {
 	DatabaseURL  string
 	HTTPAddr     string
 	CookieSecure bool
-	// Opcionais: sem eles o gatilho e a sincronização ficam desligados.
-	SyncToken         string
-	GoogleCredenciais string // JSON da conta de serviço
+	// Atrás de um proxy reverso, o IP do visitante (limite de envios do
+	// formulário de compra) vem do último item de X-Forwarded-For.
+	ProxyReverso bool
 	// Só em ambiente local: mostra no painel e no log o link do formulário,
 	// enquanto não há envio de e-mail.
 	MostrarLinks bool
@@ -47,12 +46,14 @@ func Carregar(env func(string) string) (Config, error) {
 		}
 		c.CookieSecure = b
 	}
-	if v := env("MOSTRAR_LINKS"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return Config{}, fmt.Errorf("MOSTRAR_LINKS inválida: %q", v)
+	for nome, destino := range map[string]*bool{"MOSTRAR_LINKS": &c.MostrarLinks, "PROXY_REVERSO": &c.ProxyReverso} {
+		if v := env(nome); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s inválida: %q", nome, v)
+			}
+			*destino = b
 		}
-		c.MostrarLinks = b
 	}
 	c.PagBankToken = env("PAGBANK_TOKEN")
 	switch env("PAGBANK_AMBIENTE") {
@@ -69,16 +70,6 @@ func Carregar(env func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("URL_PUBLICA precisa ser https://dominio: %q", v)
 		}
 		c.URLPublica = v
-	}
-	if c.SyncToken = env("SYNC_TOKEN"); c.SyncToken != "" && len(c.SyncToken) < 32 {
-		return Config{}, errors.New("SYNC_TOKEN precisa ter pelo menos 32 caracteres")
-	}
-	if v := env("GOOGLE_CREDENTIALS_BASE64"); v != "" {
-		b, err := base64.StdEncoding.DecodeString(v)
-		if err != nil {
-			return Config{}, errors.New("GOOGLE_CREDENTIALS_BASE64 não é base64 válido")
-		}
-		c.GoogleCredenciais = string(b)
 	}
 	return c, nil
 }

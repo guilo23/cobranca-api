@@ -1,0 +1,205 @@
+package web
+
+import (
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/guilo23/cobranca-api/internal/compra"
+	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/venda"
+	"github.com/guilo23/cobranca-api/internal/visao"
+)
+
+// telaLinks é o quadro de links de compra no detalhe do evento.
+type telaLinks struct {
+	Links []compra.Link
+	Base  string // endereço até /comprar/
+	Agora time.Time
+}
+
+// baseDosLinks usa URL_PUBLICA; sem ela (ambiente local), o próprio host.
+func (s *Servidor) baseDosLinks(r *http.Request) string {
+	if s.publica != "" {
+		return s.publica + "/comprar/"
+	}
+	esquema := "http"
+	if r.TLS != nil {
+		esquema = "https"
+	}
+	return esquema + "://" + r.Host + "/comprar/"
+}
+
+func (s *Servidor) gerarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	_, err = s.compra.GerarLink(r.Context(), id, r.PostFormValue("apelido"))
+	s.voltar(w, r, caminho(id, "#links"), err, "Link de compra gerado. Copie e envie ao comprador.")
+}
+
+func (s *Servidor) revogarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	eventoID, err := s.compra.RevogarLink(r.Context(), id)
+	if errors.Is(err, compra.ErrNaoEncontrado) {
+		http.NotFound(w, r)
+		return
+	}
+	s.voltar(w, r, caminho(eventoID, "#links"), err, "Link revogado.")
+}
+
+// telaDeCompra é o estado do formulário de compra.
+type telaDeCompra struct {
+	Token  string
+	Evento evento.Evento
+	Form   compra.Formulario
+	Erros  compra.Erros
+}
+
+func (s *Servidor) telaCompra(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	token := r.PathValue("token")
+	e, err := s.compra.Abrir(r.Context(), token)
+	if s.respostaDoLink(w, r, err) {
+		return
+	}
+	render(w, r, http.StatusOK, paginaCompra(telaDeCompra{Token: token, Evento: e,
+		Form: compra.Formulario{Quantidade: "1"}}))
+}
+
+// respostaDoLink trata os erros do link; devolve true se já respondeu.
+func (s *Servidor) respostaDoLink(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, compra.ErrLinkUsado):
+		render(w, r, http.StatusOK, paginaCompraJaRegistrada())
+	case errors.Is(err, compra.ErrLinkInvalido):
+		render(w, r, http.StatusNotFound, paginaCompraIndisponivel())
+	default:
+		falha(w, r, err)
+	}
+	return true
+}
+
+func (s *Servidor) enviarCompra(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	token := strings.ToLower(r.PathValue("token"))
+	if !s.envios.permitir("ip:"+ipDoVisitante(r, s.proxy), "link:"+token) {
+		w.Header().Set("Retry-After", "3600")
+		render(w, r, http.StatusTooManyRequests, paginaMuitasTentativas())
+		return
+	}
+	v := r.PostFormValue
+	f := compra.Formulario{
+		Nome: v("nome"), CPF: v("cpf"), Email: v("email"), Telefone: v("telefone"),
+		Quantidade: v("quantidade"), Forma: compra.Forma(v("forma")),
+		Parcelas: v("parcelas"), DiaPagamento: v("dia_pagamento"),
+	}
+	_, err := s.compra.Comprar(r.Context(), token, f)
+	if erros, ok := errors.AsType[compra.Erros](err); ok {
+		e, err := s.compra.Abrir(r.Context(), token)
+		if s.respostaDoLink(w, r, err) {
+			return
+		}
+		render(w, r, http.StatusUnprocessableEntity, paginaCompra(telaDeCompra{token, e, f, erros}))
+		return
+	}
+	if s.respostaDoLink(w, r, err) {
+		return
+	}
+	render(w, r, http.StatusOK, paginaCompraRecebida())
+}
+
+// filtroDaURL lê os filtros da lista de vendas; valores estranhos são ignorados.
+func filtroDaURL(r *http.Request) visao.Filtro {
+	q := r.URL.Query()
+	f := visao.Filtro{Busca: strings.TrimSpace(q.Get("busca"))}
+	if id, err := strconv.ParseInt(q.Get("evento"), 10, 64); err == nil {
+		f.EventoID = id
+	}
+	if st := venda.Status(q.Get("status")); slices.Contains(statusDaLista, st) {
+		f.Status = st
+	}
+	switch q.Get("forma") {
+	case visao.Cartao, visao.PixAVista, visao.PixParcelado:
+		f.Forma = q.Get("forma")
+	}
+	return f
+}
+
+var statusDaLista = []venda.Status{venda.Pendente, venda.AguardandoTitulares, venda.AguardandoPagamento,
+	venda.Parcelando, venda.Paga, venda.Inadimplente, venda.Rejeitada, venda.Expirada, venda.Cancelada}
+
+func (s *Servidor) telaVendas(w http.ResponseWriter, r *http.Request) {
+	f := filtroDaURL(r)
+	vendas, err := s.visao.Vendas(r.Context(), f)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	eventos, err := s.eventos.Listar(r.Context())
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaVendas(f, eventos, vendas, r.URL.RawQuery))
+}
+
+// celulaSegura impede que um nome digitado no formulário público vire
+// fórmula ao abrir o CSV numa planilha.
+func celulaSegura(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
+}
+
+func valorCSV(centavos int64) string {
+	return fmt.Sprintf("%d,%02d", centavos/100, centavos%100)
+}
+
+func (s *Servidor) exportarVendas(w http.ResponseWriter, r *http.Request) {
+	vendas, err := s.visao.Vendas(r.Context(), filtroDaURL(r))
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="vendas.csv"`)
+	// BOM e ponto e vírgula: o Excel em português abre direto, com acentos.
+	fmt.Fprint(w, "\xef\xbb\xbf")
+	c := csv.NewWriter(w)
+	c.Comma = ';'
+	c.Write([]string{"venda", "evento", "comprador", "cpf", "email", "telefone", "quantidade",
+		"total", "forma", "status", "pago", "em_aberto", "criada_em"})
+	for _, v := range vendas {
+		c.Write([]string{
+			strconv.FormatInt(v.ID, 10), celulaSegura(v.Evento), celulaSegura(v.Comprador), v.CPF,
+			celulaSegura(v.Email), celulaSegura(v.Telefone), strconv.Itoa(v.Quantidade),
+			valorCSV(v.TotalCentavos), v.Forma(), v.Status.Texto(), valorCSV(v.PagoCentavos),
+			valorCSV(v.EmAbertoCentavos), quando(v.CriadoEm),
+		})
+	}
+	c.Flush()
+}
+
+func (s *Servidor) telaAlertas(w http.ResponseWriter, r *http.Request) {
+	alertas, err := s.visao.Alertas(r.Context(), 500)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaAlertas(alertas))
+}

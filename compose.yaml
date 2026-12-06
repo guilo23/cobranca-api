@@ -21,8 +21,7 @@ services:
       DATABASE_URL: postgres://cobranca:${POSTGRES_PASSWORD}@postgres:5432/cobranca?sslmode=disable
       HTTP_ADDR: ":8080"
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
-      SYNC_TOKEN: ${SYNC_TOKEN:-}
-      GOOGLE_CREDENTIALS_BASE64: ${GOOGLE_CREDENTIALS_BASE64:-}
+      PROXY_REVERSO: ${PROXY_REVERSO:-false}
       MOSTRAR_LINKS: ${MOSTRAR_LINKS:-false}
       PAGBANK_TOKEN: ${PAGBANK_TOKEN:-}
       PAGBANK_AMBIENTE: ${PAGBANK_AMBIENTE:-sandbox}

@@ -1,10 +1,9 @@
-// Package aprovacao cuida da venda entre a importação e o 1º pagamento:
-// aprovar ou rejeitar, o formulário dos titulares, o reenvio do link e a
-// expiração.
+// Package aprovacao cuida da venda entre a compra e o 1º pagamento: aprovar
+// ou rejeitar, o formulário dos titulares, o reenvio do link e a expiração.
 //
 // Toda ação trava a linha do evento antes da venda (evento.Bloquear), na mesma
-// ordem da sincronização. Assim as duas não passam uma por cima da outra, e o
-// CPF de um titular não é aceito em dois formulários ao mesmo tempo.
+// ordem da compra. Assim as duas não passam uma por cima da outra, e o CPF de
+// um titular não é aceito em dois formulários ao mesmo tempo.
 package aprovacao
 
 import (
@@ -169,7 +168,6 @@ type Resumo struct {
 	ID                 int64
 	EventoID           int64
 	Evento             string
-	LinhaID            string
 	Comprador, CPF     string
 	Email, Telefone    string
 	Quantidade         int
@@ -182,7 +180,7 @@ type Resumo struct {
 	BloqueioMotivo     *string // entrada bloqueada por devolução
 }
 
-const consultaResumo = `SELECT v.id, v.evento_id, e.nome, v.linha_id, v.nome, c.cpf,
+const consultaResumo = `SELECT v.id, v.evento_id, e.nome, v.nome, c.cpf,
 	v.email, v.telefone, v.quantidade, v.valor_total_centavos, v.metodo, v.parcelas, v.status,
 	v.formulario_valido_ate, v.atualizado_em, v.bloqueio_motivo
 	FROM vendas v JOIN eventos e ON e.id = v.evento_id JOIN clientes c ON c.id = v.cliente_id

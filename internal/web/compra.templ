@@ -1,0 +1,330 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/guilo23/cobranca-api/internal/compra"
+	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/visao"
+)
+
+func cpfBR(c string) string {
+	if len(c) != 11 {
+		return c
+	}
+	return c[:3] + "." + c[3:6] + "." + c[6:9] + "-" + c[9:]
+}
+
+func idTexto(id int64) string { return strconv.FormatInt(id, 10) }
+
+func centavosTexto(c *int64) string {
+	if c == nil {
+		return "0"
+	}
+	return strconv.FormatInt(*c, 10)
+}
+
+func limiteTexto(e evento.Evento) string {
+	if e.LimitePorComprador == nil {
+		return ""
+	}
+	return strconv.Itoa(*e.LimitePorComprador)
+}
+
+// ---------- Formulário de compra (público) ----------
+
+templ erroDaCompra(campo string, erros compra.Erros) {
+	if erros[campo] != "" {
+		<span class="erro">{ erros[campo] }</span>
+	}
+}
+
+templ opcaoForma(valor compra.Forma, rotulo string, atual compra.Forma) {
+	<label class="opcao">
+		<input type="radio" name="forma" value={ string(valor) } checked?={ atual == valor } required/>
+		{ rotulo }
+	</label>
+}
+
+templ paginaCompra(t telaDeCompra) {
+	@publica("Compra de ingressos") {
+		<form class="cartao compra" method="post" action={ templ.SafeURL("/comprar/" + t.Token) } data-preco={ centavosTexto(t.Evento.PrecoCentavos) }>
+			<h1>{ t.Evento.Nome }</h1>
+			<p>{ dataBR(t.Evento) } · { t.Evento.Local }</p>
+			if t.Evento.Descricao != "" {
+				<p>{ t.Evento.Descricao }</p>
+			}
+			<p>
+				Ingresso: <strong>{ precoBR(t.Evento) }</strong> · até { limiteTexto(t.Evento) } por comprador.
+			</p>
+			if t.Erros["geral"] != "" {
+				<p class="erro alerta" role="alert">{ t.Erros["geral"] }</p>
+			} else if len(t.Erros) > 0 {
+				<p class="erro alerta" role="alert">Não foi possível enviar. Confira os campos marcados.</p>
+			}
+			<label>
+				Seu nome completo
+				<input type="text" name="nome" value={ t.Form.Nome } required maxlength="200" autocomplete="name"/>
+				@erroDaCompra("nome", t.Erros)
+			</label>
+			<label>
+				CPF
+				<input type="text" name="cpf" value={ t.Form.CPF } required inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"/>
+				@erroDaCompra("cpf", t.Erros)
+			</label>
+			<label>
+				E-mail
+				<input type="email" name="email" value={ t.Form.Email } required maxlength="200" autocomplete="email"/>
+				<small>É por ele que chegam o formulário dos titulares, os links de pagamento e os ingressos.</small>
+				@erroDaCompra("email", t.Erros)
+			</label>
+			<label>
+				Telefone com DDD
+				<input type="tel" name="telefone" value={ t.Form.Telefone } required maxlength="30" placeholder="(11) 99999-0000" autocomplete="tel"/>
+				@erroDaCompra("telefone", t.Erros)
+			</label>
+			<label>
+				Quantidade de ingressos
+				<input type="number" name="quantidade" value={ t.Form.Quantidade } required min="1" max={ limiteTexto(t.Evento) }/>
+				@erroDaCompra("quantidade", t.Erros)
+			</label>
+			<fieldset>
+				<legend>Forma de pagamento</legend>
+				@opcaoForma(compra.Cartao, "Cartão de crédito", t.Form.Forma)
+				@opcaoForma(compra.PixAVista, "Pix à vista", t.Form.Forma)
+				@opcaoForma(compra.PixParcelado, "Pix parcelado", t.Form.Forma)
+				@erroDaCompra("forma", t.Erros)
+				<p class="so-cartao"><small>No cartão, você escolhe as parcelas na página de pagamento, depois da aprovação.</small></p>
+				<div class="parcelado">
+					<label>
+						Número de parcelas
+						<select name="parcelas">
+							for n := 2; n <= 12; n++ {
+								<option value={ strconv.Itoa(n) } selected?={ t.Form.Parcelas == strconv.Itoa(n) }>{ strconv.Itoa(n) }x</option>
+							}
+						</select>
+						@erroDaCompra("parcelas", t.Erros)
+					</label>
+					<label>
+						Dia de pagamento das parcelas
+						<select name="dia_pagamento">
+							<option value="">Escolha</option>
+							for d := 1; d <= 31; d++ {
+								<option value={ strconv.Itoa(d) } selected?={ t.Form.DiaPagamento == strconv.Itoa(d) }>{ strconv.Itoa(d) }</option>
+							}
+						</select>
+						<small>A 1ª parcela é paga logo após o envio dos titulares; as demais vencem nesse dia, a partir do mês seguinte. Nos dias 29 a 31, em meses mais curtos, vale o último dia do mês.</small>
+						@erroDaCompra("dia_pagamento", t.Erros)
+					</label>
+				</div>
+			</fieldset>
+			<p class="total" data-total aria-live="polite"></p>
+			<button type="submit">Enviar compra</button>
+			<p><small>Sua compra passa por aprovação. Depois, você recebe por e-mail o formulário para informar o nome e o CPF de quem vai usar cada ingresso.</small></p>
+		</form>
+		<script src="/static/compra.js" defer></script>
+	}
+}
+
+templ paginaCompraRecebida() {
+	@publica("Compra recebida") {
+		<section class="cartao">
+			<h1>Compra recebida</h1>
+			<p>Obrigado! Sua compra vai passar por aprovação. Depois, você recebe por e-mail o formulário para informar os titulares dos ingressos.</p>
+		</section>
+	}
+}
+
+templ paginaCompraJaRegistrada() {
+	@publica("Link já usado") {
+		<section class="cartao">
+			<h1>Este link já foi usado</h1>
+			<p>Se foi você quem enviou, sua compra está registrada e aguarda aprovação. Para outra compra, peça um link novo a quem atendeu você.</p>
+		</section>
+	}
+}
+
+templ paginaCompraIndisponivel() {
+	@publica("Link indisponível") {
+		<section class="cartao">
+			<h1>Link de compra indisponível</h1>
+			<p>Este link expirou ou não está mais ativo. Peça um link novo a quem atendeu você.</p>
+		</section>
+	}
+}
+
+templ paginaMuitasTentativas() {
+	@publica("Muitas tentativas") {
+		<section class="cartao">
+			<h1>Muitas tentativas</h1>
+			<p>Recebemos envios demais em pouco tempo. Tente de novo daqui a uma hora.</p>
+		</section>
+	}
+}
+
+// ---------- Links de compra (detalhe do evento) ----------
+
+templ quadroLinks(e evento.Evento, t telaLinks) {
+	<section class="cartao" id="links">
+		<h2>Links de compra</h2>
+		if e.Status == evento.Publicado {
+			<form class="linha" method="post" action={ templ.SafeURL(caminho(e.ID, "/links")) }>
+				<input type="text" name="apelido" maxlength="200" placeholder="Apelido (ex.: nome do contato)" aria-label="Apelido do link"/>
+				<button type="submit">Gerar link de compra</button>
+			</form>
+			<p><small>Cada link vale por { strconv.Itoa(int(compra.Validade.Hours())) } horas e gera uma única venda.</small></p>
+		} else {
+			<p>Publique o evento para gerar links de compra.</p>
+		}
+		if len(t.Links) > 0 {
+			<table>
+				<thead>
+					<tr><th>Apelido</th><th>Situação</th><th>Criado</th><th>Válido até</th><th>Link</th></tr>
+				</thead>
+				<tbody>
+					for _, l := range t.Links {
+						<tr>
+							<td>{ l.Apelido }</td>
+							<td>
+								<span class={ "selo", l.Situacao(t.Agora) }>{ l.Situacao(t.Agora) }</span>
+								if l.VendaID != nil {
+									<small>venda #{ idTexto(*l.VendaID) }</small>
+								}
+								if l.UltimaRecusa != nil && l.VendaID == nil {
+									<br/>
+									<small class="erro">Última recusa ({ quando(*l.RecusadoEm) }): { *l.UltimaRecusa }</small>
+								}
+							</td>
+							<td>{ quando(l.CriadoEm) }</td>
+							<td>{ quando(l.ValidoAte) }</td>
+							<td>
+								if l.Situacao(t.Agora) == "aberto" {
+									<div class="linha">
+										<input type="text" readonly value={ t.Base + l.Token } id={ "link-" + idTexto(l.ID) } aria-label="Link de compra"/>
+										<button type="button" data-copiar={ "link-" + idTexto(l.ID) }>Copiar</button>
+										<form method="post" action={ templ.SafeURL("/links/" + idTexto(l.ID) + "/revogar") }>
+											<button class="perigo" type="submit">Revogar</button>
+										</form>
+									</div>
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		}
+	</section>
+}
+
+// ---------- Vendas ----------
+
+func formaFiltro(f visao.Filtro, valor string) bool { return f.Forma == valor }
+
+templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda, consulta string) {
+	@painel("Vendas") {
+		<form class="cartao filtros" method="get" action="/vendas">
+			<label>
+				Evento
+				<select name="evento">
+					<option value="">Todos</option>
+					for _, e := range eventos {
+						<option value={ idTexto(e.ID) } selected?={ f.EventoID == e.ID }>{ e.Nome }</option>
+					}
+				</select>
+			</label>
+			<label>
+				Status
+				<select name="status">
+					<option value="">Todos</option>
+					for _, st := range statusDaLista {
+						<option value={ string(st) } selected?={ f.Status == st }>{ st.Texto() }</option>
+					}
+				</select>
+			</label>
+			<label>
+				Forma
+				<select name="forma">
+					<option value="">Todas</option>
+					<option value={ visao.Cartao } selected?={ formaFiltro(f, visao.Cartao) }>Cartão</option>
+					<option value={ visao.PixAVista } selected?={ formaFiltro(f, visao.PixAVista) }>Pix à vista</option>
+					<option value={ visao.PixParcelado } selected?={ formaFiltro(f, visao.PixParcelado) }>Pix parcelado</option>
+				</select>
+			</label>
+			<label>
+				Busca
+				<input type="search" name="busca" value={ f.Busca } placeholder="Nome, CPF ou e-mail"/>
+			</label>
+			<div class="acoes">
+				<button type="submit">Filtrar</button>
+				<a href="/vendas">Limpar</a>
+				<a class="botao" href={ templ.SafeURL("/vendas.csv?" + consulta) }>Exportar CSV</a>
+			</div>
+		</form>
+		<div class="cartao">
+			if len(vendas) == 0 {
+				<p>Nenhuma venda encontrada.</p>
+			} else {
+				<p>
+					{ strconv.Itoa(len(vendas)) } vendas
+					if len(vendas) == visao.MaxLinhas {
+						(mostrando só as { strconv.Itoa(visao.MaxLinhas) } mais recentes; use os filtros)
+					}
+				</p>
+				<table>
+					<thead>
+						<tr><th>#</th><th>Comprador</th><th>Evento</th><th>Qtd.</th><th>Total</th><th>Forma</th><th>Status</th><th>Pago</th><th>Em aberto</th><th>Criada</th></tr>
+					</thead>
+					<tbody>
+						for _, v := range vendas {
+							<tr>
+								<td>{ idTexto(v.ID) }</td>
+								<td>
+									{ v.Comprador }
+									<br/>
+									<small>{ cpfBR(v.CPF) } · { v.Email } · { v.Telefone }</small>
+								</td>
+								<td><a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a></td>
+								<td>{ strconv.Itoa(v.Quantidade) }</td>
+								<td>{ dinheiro.Reais(v.TotalCentavos) }</td>
+								<td>{ v.Forma() }</td>
+								<td><span class={ "selo", string(v.Status) }>{ v.Status.Texto() }</span></td>
+								<td>{ dinheiro.Reais(v.PagoCentavos) }</td>
+								<td>{ dinheiro.Reais(v.EmAbertoCentavos) }</td>
+								<td>{ quando(v.CriadoEm) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	}
+}
+
+// ---------- Alertas ----------
+
+templ paginaAlertas(alertas []visao.Alerta) {
+	@painel("Alertas") {
+		<div class="cartao">
+			if len(alertas) == 0 {
+				<p>Nenhum alerta.</p>
+			} else {
+				<table>
+					<thead>
+						<tr><th>Quando</th><th>Evento</th><th>Venda</th><th>Alerta</th></tr>
+					</thead>
+					<tbody>
+						for _, a := range alertas {
+							<tr>
+								<td>{ quando(a.CriadoEm) }</td>
+								<td><a href={ templ.SafeURL(caminho(a.EventoID, "")) }>{ a.Evento }</a></td>
+								<td>#{ idTexto(a.VendaID) } · { a.Comprador }</td>
+								<td>{ a.Mensagem }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	}
+}

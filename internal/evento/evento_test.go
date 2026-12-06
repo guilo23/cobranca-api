@@ -3,18 +3,15 @@ package evento
 import (
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
-
-const idPlanilha = "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789-abc"
 
 func valido() Formulario {
 	return Formulario{
 		Nome: "Festa", Descricao: "d", Data: "2030-06-10T20:00", Local: "Salão",
 		Preco: "100,00", Capacidade: "200", LimitePorComprador: "4",
-		VendasInicio: "2030-01-01T00:00", VendasFim: "2030-06-10T18:00", Planilha: idPlanilha,
+		VendasInicio: "2030-01-01T00:00", VendasFim: "2030-06-10T18:00",
 	}
 }
 
@@ -43,9 +40,6 @@ func TestInterpretar(t *testing.T) {
 		{"vendas início igual fim", func(f *Formulario) { f.VendasInicio = f.VendasFim }, "vendas_fim"},
 		{"vendas até o evento", func(f *Formulario) { f.VendasFim = f.Data }, ""},
 		{"vendas depois do evento", func(f *Formulario) { f.VendasFim = "2030-06-10T20:01" }, "vendas_fim"},
-		{"planilha curta", func(f *Formulario) { f.Planilha = "abc" }, "planilha"},
-		{"planilha de outro site", func(f *Formulario) { f.Planilha = "https://exemplo.com/spreadsheets/d/" + idPlanilha }, "planilha"},
-		{"link que não é planilha", func(f *Formulario) { f.Planilha = "https://docs.google.com/document/d/" + idPlanilha }, "planilha"},
 	}
 	for _, c := range casos {
 		t.Run(c.nome, func(t *testing.T) {
@@ -60,21 +54,6 @@ func TestInterpretar(t *testing.T) {
 				t.Fatalf("erros = %v; quer %v", erros, quer)
 			}
 		})
-	}
-}
-
-func TestPlanilhaPorLinkGuardaOID(t *testing.T) {
-	for _, entrada := range []string{
-		idPlanilha,
-		"https://docs.google.com/spreadsheets/d/" + idPlanilha,
-		" https://docs.google.com/spreadsheets/d/" + idPlanilha + "/edit?gid=0#gid=0 ",
-	} {
-		f := valido()
-		f.Planilha = entrada
-		e, erros := Interpretar(f)
-		if len(erros) > 0 || e.PlanilhaID != idPlanilha {
-			t.Errorf("%q -> %q, %v", strings.TrimSpace(entrada), e.PlanilhaID, erros)
-		}
 	}
 }
 
@@ -97,7 +76,7 @@ func TestPendencias(t *testing.T) {
 		t.Fatalf("descrição não é obrigatória: %v", p)
 	}
 	vazio, _ := Interpretar(Formulario{Nome: "x"})
-	quer := []string{"capacidade", "data", "limite_por_comprador", "local", "planilha", "preco", "vendas_fim", "vendas_inicio"}
+	quer := []string{"capacidade", "data", "limite_por_comprador", "local", "preco", "vendas_fim", "vendas_inicio"}
 	if got := slices.Sorted(maps.Keys(vazio.Pendencias())); !slices.Equal(got, quer) {
 		t.Fatalf("pendências = %v", got)
 	}

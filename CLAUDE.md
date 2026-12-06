@@ -35,8 +35,9 @@ de negócio (pergunte) e só marque a fase com os testes passando.
   permite script nem estilo inline. HTMX ainda não foi incluído.
 - Os `*_templ.go` gerados vão para o git.
 - Testes junto com o código, contra Postgres real (`internal/testebanco`).
-  APIs externas ficam atrás de interfaces com falsos (ex.: `planilha.Leitor`).
-- Quem decide por vaga trava a linha do evento antes (`evento.Bloquear`).
-- A sincronização trava um advisory lock **antes** de ler a planilha; mantenha
-  essa ordem.
+  APIs externas ficam atrás de interfaces com falsos (ex.: `pagbank.Cliente`).
+- Quem decide por vaga trava a linha do evento antes (`evento.Bloquear`), e só
+  depois o link ou a venda; mantenha essa ordem.
+- O formulário de compra é público: valide tudo no servidor e não revele dados
+  de outras vendas nas mensagens.
 - Segredos só em variáveis de ambiente; toda variável nova entra no `.env.example`.

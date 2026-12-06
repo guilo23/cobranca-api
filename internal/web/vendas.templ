@@ -49,7 +49,7 @@ templ resumoDaVenda(v aprovacao.Resumo) {
 		<strong>{ v.Comprador }</strong> · CPF { v.CPF } · { v.Email } · { v.Telefone }
 	</p>
 	<p>
-		<a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a> · linha { v.LinhaID } ·
+		Venda #{ idTexto(v.ID) } · <a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a> ·
 		{ ingressos(v.Quantidade) } · { dinheiro.Reais(v.ValorTotalCentavos) } · { metodoTexto(v) }
 	</p>
 }

@@ -1,12 +1,20 @@
 # Cobrança e ingressos
 
-Venda de ingressos combinada no WhatsApp, com cobrança, entrega e entrada no evento.
+Venda de ingressos combinada no WhatsApp e registrada pelo próprio comprador num formulário de compra, com cobrança, entrega e entrada no evento.
 
 ## Language
 
 **Venda**:
 Compra de uma quantidade de ingressos de um único evento por um comprador.
 _Avoid_: Pedido, solicitação
+
+**Link de compra**:
+Endereço de uso único, gerado pelo admin para um evento e enviado ao comprador pelo WhatsApp, que abre o formulário de compra. Usado com sucesso, vira uma venda pendente.
+_Avoid_: Convite, link de venda, link do formulário (ambíguo com o formulário dos titulares)
+
+**Formulário de compra**:
+Página pública em que o comprador informa os próprios dados, a quantidade e a forma de pagamento. Não confundir com o formulário dos titulares, enviado depois da aprovação.
+_Avoid_: Cadastro, pedido
 
 **Comprador**:
 Quem faz a venda, paga e recebe os ingressos.

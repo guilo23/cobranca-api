@@ -2,8 +2,6 @@
 package evento
 
 import (
-	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +41,6 @@ type Evento struct {
 	LimitePorComprador *int
 	VendasInicio       *time.Time
 	VendasFim          *time.Time
-	PlanilhaID         string
 	Status             Status
 }
 
@@ -51,7 +48,6 @@ type Evento struct {
 type Formulario struct {
 	Nome, Descricao, Data, Local, Preco, Capacidade string
 	LimitePorComprador, VendasInicio, VendasFim     string
-	Planilha                                        string
 }
 
 // Erros associa o nome do campo à mensagem. Implementa error.
@@ -121,14 +117,6 @@ func Interpretar(f Formulario) (Evento, Erros) {
 	e.Capacidade = inteiro("capacidade", f.Capacidade)
 	e.LimitePorComprador = inteiro("limite_por_comprador", f.LimitePorComprador)
 
-	if texto := strings.TrimSpace(f.Planilha); texto != "" {
-		id, ok := idDaPlanilha(texto)
-		if !ok {
-			erros.adicionar("planilha", "Informe o link ou o ID de uma planilha do Google Sheets.")
-		}
-		e.PlanilhaID = id
-	}
-
 	if e.Capacidade != nil && e.LimitePorComprador != nil && *e.LimitePorComprador > *e.Capacidade {
 		erros.adicionar("limite_por_comprador", "O limite não pode passar da capacidade.")
 	}
@@ -139,24 +127,6 @@ func Interpretar(f Formulario) (Evento, Erros) {
 		erros.adicionar("vendas_fim", "As vendas precisam terminar até a data do evento.")
 	}
 	return e, erros
-}
-
-var formatoID = regexp.MustCompile(`^[A-Za-z0-9_-]{20,}$`)
-
-func idDaPlanilha(s string) (string, bool) {
-	if formatoID.MatchString(s) {
-		return s, true
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" || u.Host != "docs.google.com" {
-		return "", false
-	}
-	_, resto, achou := strings.Cut(u.Path, "/spreadsheets/d/")
-	id, _, _ := strings.Cut(resto, "/")
-	if !achou || !formatoID.MatchString(id) {
-		return "", false
-	}
-	return id, true
 }
 
 // Pendencias lista o que falta para o evento poder estar publicado.
@@ -175,7 +145,6 @@ func (e Evento) Pendencias() Erros {
 	exigir(e.LimitePorComprador == nil, "limite_por_comprador")
 	exigir(e.VendasInicio == nil, "vendas_inicio")
 	exigir(e.VendasFim == nil, "vendas_fim")
-	exigir(e.PlanilhaID == "", "planilha")
 	return erros
 }
 
@@ -196,7 +165,7 @@ func (e Evento) ParaFormulario() Formulario {
 		return strconv.Itoa(*n)
 	}
 	f := Formulario{
-		Nome: e.Nome, Descricao: e.Descricao, Local: e.Local, Planilha: e.PlanilhaID,
+		Nome: e.Nome, Descricao: e.Descricao, Local: e.Local,
 		Data: data(e.Data), VendasInicio: data(e.VendasInicio), VendasFim: data(e.VendasFim),
 		Capacidade: inteiro(e.Capacidade), LimitePorComprador: inteiro(e.LimitePorComprador),
 	}

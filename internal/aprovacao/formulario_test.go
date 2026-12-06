@@ -35,7 +35,7 @@ func erros(t *testing.T, err error) aprovacao.Erros {
 
 func TestEnviarTitulares(t *testing.T) {
 	a := montar(t)
-	ev := a.evento(planilhaA, [3]string{"1", cpfA, "2"})
+	ev := a.evento("A", [3]string{"1", cpfA, "2"})
 	id := a.venda(ev, "1")
 	token := a.aprovar(id)
 	ctx := context.Background()
@@ -66,7 +66,7 @@ func TestEnviarTitulares(t *testing.T) {
 
 func TestTitularesInvalidosNaoConsomemOLink(t *testing.T) {
 	a := montar(t)
-	ev := a.evento(planilhaA, [3]string{"1", cpfA, "2"})
+	ev := a.evento("A", [3]string{"1", cpfA, "2"})
 	token := a.aprovar(a.venda(ev, "1"))
 	ctx := context.Background()
 
@@ -84,7 +84,7 @@ func TestTitularesInvalidosNaoConsomemOLink(t *testing.T) {
 
 func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 	a := montar(t)
-	ev := a.evento(planilhaA, [3]string{"1", cpfA, "1"}, [3]string{"2", cpfB, "1"})
+	ev := a.evento("A", [3]string{"1", cpfA, "1"}, [3]string{"2", cpfB, "1"})
 	ctx := context.Background()
 
 	// Usado.
@@ -126,7 +126,7 @@ func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 
 func TestVendaNaoExpiraSozinha(t *testing.T) {
 	a := montar(t)
-	ev := a.evento(planilhaA, [3]string{"1", cpfA, "1"}, [3]string{"2", cpfB, "1"})
+	ev := a.evento("A", [3]string{"1", cpfA, "1"}, [3]string{"2", cpfB, "1"})
 	ctx := context.Background()
 	semTitulares := a.venda(ev, "1")
 	semPagamento := a.venda(ev, "2")
@@ -135,9 +135,8 @@ func TestVendaNaoExpiraSozinha(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Meses depois, com o link vencido e nova sincronização, nada muda sozinho.
+	// Meses depois, com o link vencido, nada muda sozinho.
 	a.agora = inicio.AddDate(0, 4, 0)
-	a.sincronizar(ev)
 	if a.status(semTitulares) != "aguardando_titulares" || a.status(semPagamento) != "aguardando_pagamento" {
 		t.Fatalf("status = %s, %s", a.status(semTitulares), a.status(semPagamento))
 	}
@@ -156,7 +155,7 @@ func TestVendaNaoExpiraSozinha(t *testing.T) {
 
 func TestExpirarDesligaOLink(t *testing.T) {
 	a := montar(t)
-	ev := a.evento(planilhaA, [3]string{"1", cpfA, "1"})
+	ev := a.evento("A", [3]string{"1", cpfA, "1"})
 	id := a.venda(ev, "1")
 	token := a.aprovar(id)
 	ctx := context.Background()
@@ -165,13 +164,13 @@ func TestExpirarDesligaOLink(t *testing.T) {
 	}
 	invalido(t, a.enviar(ctx, token, titulares("Ana", cpfA)))
 	// Pendente não expira: rejeita-se.
-	ev2 := a.evento(planilhaB, [3]string{"1", cpfA, "1"})
+	ev2 := a.evento("B", [3]string{"1", cpfA, "1"})
 	recusa(t, a.svc.Expirar(ctx, a.venda(ev2, "1")))
 }
 
 func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 	a := montar(t)
-	ev := a.evento(planilhaA, [3]string{"1", cpfA, "2"}, [3]string{"2", cpfB, "1"}, [3]string{"3", cpfC, "1"})
+	ev := a.evento("A", [3]string{"1", cpfA, "2"}, [3]string{"2", cpfB, "1"}, [3]string{"3", cpfC, "1"})
 	ctx := context.Background()
 
 	// No mesmo formulário.
@@ -192,7 +191,7 @@ func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 	}
 
 	// Em outro evento o CPF está livre: a reserva é por evento.
-	outro := a.evento(planilhaB, [3]string{"1", cpfB, "1"})
+	outro := a.evento("B", [3]string{"1", cpfB, "1"})
 	if err := a.enviar(ctx, a.aprovar(a.venda(outro, "1")), titulares("Ana", cpfD)); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +211,7 @@ func TestFormulariosSimultaneosComOMesmoCPF(t *testing.T) {
 	for _, l := range []string{"1", "2", "3", "4", "5", "6"} {
 		linhas = append(linhas, [3]string{l, cpfA, "1"})
 	}
-	ev := a.evento(planilhaA, linhas...)
+	ev := a.evento("A", linhas...)
 	var tokens []string
 	for _, l := range linhas {
 		tokens = append(tokens, a.aprovar(a.venda(ev, l[0])))

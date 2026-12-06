@@ -3,9 +3,9 @@
 Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos (inteiros). Datas em America/Sao_Paulo.
 
 ## Fluxo
-1. Venda feita no WhatsApp (cliente já escolhe o método) e registrada no Google Sheets
-2. Sincronização registra a venda
-3. Aprovação manual
+1. Venda combinada no WhatsApp. O admin gera no painel um link de compra do evento e o envia ao comprador pelo WhatsApp (manual por enquanto). ADR 0009.
+2. O comprador preenche o formulário de compra; a checagem automática (limite, capacidade, período) cria a venda pendente ou recusa com o motivo.
+3. Aprovação manual: a vendedora confere se o comprador pode comprar (ex.: se estuda na escola do evento).
 4. E-mail com formulário: nome e CPF de cada titular
 5. Cobrança: e-mail com um link de pagamento fixo por parcela (ADR 0001). O pedido no PagBank só é criado quando o comprador abre o link.
    - Cartão: o link redireciona para um Checkout (24h; parcelamento escolhido na página); vencido, cria outro.
@@ -21,38 +21,37 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 - Senha de 8 caracteres no mínimo e 72 bytes no máximo. Sessão de 12 horas.
 - Não há limite de tentativas de login.
 
-## Eventos e planilha
+## Eventos
 - Rascunho exige só o nome e pode ter data passada; o que for preenchido precisa ser válido.
 - Publicado exige tudo, menos a descrição.
 - Preço maior que zero (não há evento gratuito); capacidade de pelo menos 1; limite por comprador entre 1 e a capacidade.
 - Início das vendas antes do fim; fim até a data e hora do evento.
 - Não publica evento com data passada, nem muda a data de um publicado para o passado. Os outros campos de um evento já realizado podem ser corrigidos.
-- Planilha: aceita link ou ID, guarda o ID, única por evento.
 - Evento é editado pelo detalhe e pode voltar a rascunho; não há exclusão. Travas com vendas: ver abaixo.
-- Evento: nome, descrição, data, local, preço, capacidade, limite por comprador (somado por CPF), início e fim das vendas, planilha, rascunho ou publicado.
-- Uma planilha por evento; só eventos publicados sincronizam.
-- Colunas: id, nome, cpf, email, telefone, quantidade, valor_total, metodo (pix | cartao), parcelas, dia_pagamento.
-- valor_total = preço x quantidade; e-mail obrigatório; CPF validado.
-- parcelas: 1 a 12 (Pix). dia_pagamento obrigatório no parcelado (29 a 31: último dia em meses menores).
-- Sincronização: gatilho instalável do Apps Script chama endpoint autenticado; reconciliação a cada 5 min.
-- Reimportar não duplica. Linha alterada ou apagada após aprovação só gera alerta.
+- Evento: nome, descrição, data, local, preço, capacidade, limite por comprador (somado por CPF), início e fim das vendas, rascunho ou publicado.
+- Evento com vendas: preço novo e limite menor valem só para vendas novas; capacidade não fica abaixo do vendido; voltar a rascunho mantém as vendas e faz os links de compra recusarem envios até a nova publicação.
 
-## Regras da sincronização
-- Primeira aba; colunas reconhecidas pelo nome, em qualquer ordem; extras ignoradas. Linhas totalmente vazias são puladas.
-- `id` é preenchido pelo vendedor; vazio ou repetido torna a linha inválida.
-- Todos os campos são obrigatórios, salvo `parcelas` e `dia_pagamento`. No Pix, `parcelas` vazio vale 1 e `dia_pagamento` (1 a 31) é exigido a partir de 2. No cartão, os dois são ignorados.
-- `metodo` aceita maiúsculas e "cartão". CPF em célula numérica é completado com zeros até 11 dígitos.
-- Mínimo de R$ 1,00 por parcela do Pix, validado na importação.
-- A venda guarda o preço unitário da importação e é conferida por ele.
-- Venda nova só entra dentro do período de vendas.
-- Sem vaga ou acima do limite: a linha fica com erro e é tentada de novo, na ordem da planilha.
-- O limite soma as vendas ativas do CPF da linha no evento.
-- O cliente (por CPF) fica com os dados mais recentes; cada venda guarda os da própria linha.
-- Antes da aprovação: linha alterada atualiza a venda (se ficar inválida, mantém a anterior e mostra o erro); linha apagada cancela.
-- Venda cancelada, rejeitada ou expirada cuja linha muda ou reaparece: só alerta; para vender de novo, usar `id` novo.
-- Planilha sem nenhuma linha com `id`, havendo vendas, é tratada como falha e nada muda.
-- Evento com vendas: preço novo e limite menor valem só para vendas novas; capacidade não fica abaixo do vendido; a planilha não pode ser trocada; voltar a rascunho pausa a sincronização e mantém as vendas.
-- Tela de sincronização: por evento, última execução, total importado, erros por linha, alertas e botão "Sincronizar agora".
+## Link de compra (ADR 0009)
+- Gerado pelo admin no detalhe de um evento publicado, com um apelido interno opcional (ex.: nome do contato no WhatsApp), sem dados do comprador. Identificado por um UUID aleatório, guardado em texto para o admin poder copiar de novo (só abre o formulário de compra).
+- Um link gera no máximo uma venda: usado com sucesso, não aceita outro envio.
+- Expira 48 horas depois de gerado; o admin pode revogar e gerar outro.
+- Link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período de vendas: o formulário não abre, com mensagem genérica.
+
+## Formulário de compra
+- Campos: nome, CPF, e-mail, telefone, quantidade e forma de pagamento, todos obrigatórios.
+- Forma de pagamento com três opções prontas: **cartão**, **Pix à vista** e **Pix parcelado**. Só no Pix parcelado aparecem, também obrigatórios, o número de parcelas (2 a 12) e o dia de pagamento (1 a 31; 29 a 31: último dia em meses menores). Os campos aparecem e somem só com CSS, sem depender de JavaScript; o servidor ignora parcelas e dia nas outras opções.
+- O comprador não digita valor: o formulário mostra o preço do ingresso e calcula, enquanto ele preenche, o total (preço x quantidade) e, no Pix parcelado, o valor de cada parcela (centavos restantes na 1ª). O cálculo na tela é só informativo (script em `/static`, permitido pela CSP); o servidor recalcula ao salvar. Mínimo de R$ 1,00 por parcela.
+- No cartão, o número de parcelas é escolhido no Checkout, depois da aprovação e dos titulares.
+- Checagem e criação na mesma transação, com o evento travado antes (`evento.Bloquear`):
+  - período de vendas;
+  - limite por comprador: soma das vendas ativas do CPF no evento (rejeitadas, expiradas e canceladas não contam) mais a quantidade pedida. Acima do limite, recusa e informa só quantos ingressos o CPF ainda pode comprar (0 incluído);
+  - capacidade: informa quantas vagas restam.
+- Recusa não cria venda e não gasta o link: o comprador corrige e envia de novo enquanto o link valer. O link guarda só a última recusa (motivo e hora), visível na lista de links.
+- Limite de 10 envios por hora por IP e por link.
+- A venda criada fica pendente e guarda o preço unitário da época. O cliente (por CPF) fica com os dados mais recentes; cada venda guarda os do próprio envio.
+- Depois de enviada, o comprador não edita a venda: a vendedora rejeita com motivo e gera um link novo.
+- Proteção: validação no servidor, CSRF por `http.CrossOriginProtection`, a mesma CSP e o limite de envios. Nenhuma mensagem revela dados de outras vendas.
+- Vendas importadas da planilha antes da troca continuam valendo, sem link de compra de origem.
 
 ## Status da venda
 pendente -> aguardando_titulares -> aguardando_pagamento -> parcelando -> paga
@@ -60,11 +59,11 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 
 ## Regras
 - Vendas ativas contam no limite e na capacidade; rejeitada, expirada ou cancelada libera a vaga.
-- Formulário: token aleatório, link de 24h, uso único. A venda NÃO expira sozinha: só o admin expira. Reenviar gera token novo e invalida o anterior.
+- Formulário dos titulares: token aleatório, link de 24h, uso único. A venda NÃO expira sozinha: só o admin expira. Reenviar gera token novo e invalida o anterior.
 - Aprovar e rejeitar valem só para venda pendente; a rejeição exige motivo. Evento em rascunho não aprova; o período de vendas não conta na aprovação.
 - Expirar vale para venda aguardando titulares ou aguardando o 1º pagamento, com confirmação.
 - O CPF do titular fica reservado no evento desde o envio do formulário, enquanto a venda estiver ativa. Em outro evento, o mesmo CPF é aceito.
-- Formulário com erro não consome o link. Linha apagada na planilha antes da aprovação continua cancelando a venda.
+- Formulário dos titulares com erro não consome o link.
 - Até a Fase 5 (Gmail), as 24h do link contam da geração, e `MOSTRAR_LINKS=true` (só ambiente local) mostra o link no painel e no log.
 - A cobrança (parcelas) é criada na Fase 4, inclusive para as vendas que já estiverem aguardando pagamento.
 - Cada cobrança guarda a regra de encargos (multa, juros, mês de 30 dias) vigente na criação; uma regra nova vale só para vendas novas. O valor de uma parcela num dia é calculado num único lugar (`internal/encargos`).
@@ -85,7 +84,7 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Cancelamento manual pelo admin, com motivo, em qualquer venda ativa: invalida ingressos e links, libera vagas, inativa Checkout aberto (ADR 0003).
 - Reembolso: o negócio não quer devolver. PENDENTE de validação jurídica (CDC arts. 49 e 53). Feito no painel do PagBank e só registrado no sistema (valor, data, motivo).
 - Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004).
-- Correção pelo admin: e-mail do comprador (invalida links enviados e reenvia) e nome/CPF do titular (invalida o QR e reenvia o PDF); ingresso usado não muda. A planilha continua só gerando alerta.
+- Correção pelo admin: e-mail do comprador (invalida links enviados e reenvia) e nome/CPF do titular (invalida o QR e reenvia o PDF); ingresso usado não muda. O admin não cria vendas nem muda quantidade, forma de pagamento ou parcelas, e não ignora o limite.
 - Webhooks idempotentes e com origem verificada (assinatura `x-payload-signature`).
 
 ## E-mail
@@ -103,12 +102,16 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Mudança de data ou local com ingressos emitidos: alerta com o número de PDFs desatualizados e ação "Reenviar ingressos" (QRs não mudam). Cancelar o evento inteiro fica fora do MVP.
 
 ## Telas
-Painel: login, visão geral, eventos (lista, novo, detalhe, "Reenviar ingressos"), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, sincronização, alertas (incluindo cota e autorização do Gmail).
-Comprador: formulário dos titulares, página do link de pagamento. Portaria: leitor de QR, busca por CPF.
+Painel: login, visão geral, eventos (lista, novo, detalhe com resumo de ocupação e links de compra, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
+- Links de compra (no detalhe do evento): gerar com apelido, copiar, revogar; lista com situação (aberto, usado com a venda, expirado, revogado).
+- Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, quantidade, total, método, status, pago e em aberto; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
+- Detalhe da venda: comprador, titulares, parcelas (vencimento, valor, situação), pagamentos, alertas e as ações da venda num só lugar.
+- Resumo do evento: capacidade, ingressos por status (pendentes, aguardando, parcelando, pagos), vagas livres, valor recebido e a receber.
+Comprador: formulário de compra, formulário dos titulares, página do link de pagamento. Portaria: leitor de QR, busca por CPF.
 Visual: menu lateral escuro, azul de destaque (#0a5fe0), fundo claro, cartões brancos.
 
 ## Tabelas
-usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, envios, sincronizacoes, erros_de_linha, alertas
+usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, envios, links_de_compra, alertas
 
 ## Pendências externas
 - [ ] Conta PagBank, chave Pix e token de sandbox
@@ -118,21 +121,21 @@ usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos,
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
 - [ ] Gmail dedicado; Gmail API (escopo gmail.send; modo "Teste" expira o acesso em 7 dias: publicar em "Em produção")
 - [ ] Jurídico: política de reembolso e contrato com multa por inadimplência recorrente (CDC arts. 49, 52 e 53)
-- [ ] Sheets API com conta de serviço
 - [ ] Domínio com HTTPS
 
 ## Fases e testes
 Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL real em contêiner; APIs externas atrás de interfaces com falsos. Segredos só em variáveis de ambiente.
 
 - [x] 1. Base, migrations, login e cadastro de eventos. Testes: banco vazio sobe; validações do evento; acesso sem login recusado.
-- [x] 2. Sheets. Testes: não duplica; linhas inválidas com motivo; limite e capacidade com concorrência.
+- [x] 2. Sheets (substituída pela 2b; ADR 0009). Testes: não duplica; linhas inválidas com motivo; limite e capacidade com concorrência.
 - [x] 3. Aprovação e formulário. Testes: aprovação dupla gera um efeito; aprovação concorrente com a sincronização não perde a venda; token expirado ou usado recusado; venda não expira sozinha; CPF de titular repetido (inclusive em formulários simultâneos) recusado.
 - [x] 4. PagBank e webhooks. Testes: soma das parcelas = total; timeout pode deixar pedido órfão no PagBank, mas não duplica a parcela; mesmo QR reaproveitado no dia; webhook repetido ou fora de ordem; webhook perdido recuperado pela consulta; QR vencido pago não quita e gera alerta; chargeback bloqueia.
+- [x] 2b. Formulário de compra (remove a planilha). Telas: links de compra, lista de vendas (com CSV) e alertas. Testes: envios simultâneos do mesmo CPF não passam do limite; capacidade com concorrência; CPF com compras anteriores recusado com o restante correto e limite exato aceito; vendas rejeitadas, expiradas ou canceladas liberam o limite; link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período recusado; reenvio do mesmo formulário não duplica a venda; limite de envios por IP.
 - [ ] 5. Gmail com fila. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
 - [ ] 6. Parcelas, atraso e cancelamento. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
 - [ ] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
-- [ ] 9. Visão geral, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.
+- [ ] 9. Visão geral, detalhe da venda, resumo do evento, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.
 
 ## Futuro
-WhatsApp automático. Pagamento antecipado de parcelas. Cancelamento do evento inteiro. Contrato com multa por inadimplência recorrente.
+WhatsApp automático (envio do link de compra). Pagamento antecipado de parcelas. Cancelamento do evento inteiro. Contrato com multa por inadimplência recorrente.

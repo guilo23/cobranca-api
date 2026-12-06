@@ -27,8 +27,6 @@ import (
 	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/config"
 	"github.com/guilo23/cobranca-api/internal/pagbank"
-	"github.com/guilo23/cobranca-api/internal/planilha"
-	"github.com/guilo23/cobranca-api/internal/sincronizacao"
 	"github.com/guilo23/cobranca-api/internal/web"
 )
 
@@ -63,8 +61,8 @@ func executar(args []string) error {
 		return criarUsuario(ctx, auth.Novo(pool), args[1:])
 	}
 
-	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, SyncToken: cfg.SyncToken, MostrarLinks: cfg.MostrarLinks,
-		URLPublica: cfg.URLPublica}
+	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, MostrarLinks: cfg.MostrarLinks,
+		URLPublica: cfg.URLPublica, ProxyReverso: cfg.ProxyReverso}
 	var wg sync.WaitGroup
 	agendadores, pararAgendadores := context.WithCancel(ctx)
 	// Roda antes de pool.Close: espera as execuções em andamento pararem.
@@ -79,16 +77,6 @@ func executar(args []string) error {
 		}
 	} else {
 		slog.Warn("pagamento desligado: PAGBANK_TOKEN não definido")
-	}
-	if cfg.GoogleCredenciais != "" {
-		leitor, err := planilha.NovoGoogle([]byte(cfg.GoogleCredenciais))
-		if err != nil {
-			return err
-		}
-		opcoes.Sincronizador = sincronizacao.Novo(pool, leitor, time.Now)
-		wg.Go(func() { opcoes.Sincronizador.Agendar(agendadores, 5*time.Minute) })
-	} else {
-		slog.Warn("sincronização desligada: GOOGLE_CREDENTIALS_BASE64 não definida")
 	}
 	app := web.Novo(pool, opcoes)
 	defer app.Fechar()

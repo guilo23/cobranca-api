@@ -1,0 +1,145 @@
+// Package visao reúne as consultas só de leitura das telas de visão geral:
+// a lista de vendas (que substitui a planilha) e os alertas.
+package visao
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/guilo23/cobranca-api/internal/cpf"
+	"github.com/guilo23/cobranca-api/internal/venda"
+)
+
+// MaxLinhas limita a lista na tela e no CSV.
+const MaxLinhas = 2000
+
+// Forma de pagamento, como no formulário de compra.
+const (
+	Cartao       = "cartao"
+	PixAVista    = "pix_avista"
+	PixParcelado = "pix_parcelado"
+)
+
+// Filtro vem da barra de filtros; campos vazios não filtram.
+type Filtro struct {
+	EventoID int64
+	Status   venda.Status
+	Forma    string
+	Busca    string // nome, CPF ou e-mail do comprador
+}
+
+// Venda é uma linha da lista de vendas.
+type Venda struct {
+	ID              int64
+	EventoID        int64
+	Evento          string
+	Comprador, CPF  string
+	Email, Telefone string
+	Quantidade      int
+	TotalCentavos   int64
+	Metodo          string
+	Parcelas        *int
+	Status          venda.Status
+	// Recebido no PagBank, já descontadas as devoluções.
+	PagoCentavos int64
+	// Parcelas ainda não quitadas de venda ativa, pelo valor nominal.
+	EmAbertoCentavos int64
+	CriadoEm         time.Time
+}
+
+// Forma descreve a forma de pagamento.
+func (v Venda) Forma() string {
+	switch {
+	case v.Metodo == "cartao":
+		return "Cartão"
+	case v.Parcelas != nil && *v.Parcelas > 1:
+		return "Pix em " + strconv.Itoa(*v.Parcelas) + "x"
+	}
+	return "Pix à vista"
+}
+
+type Servico struct {
+	pool *pgxpool.Pool
+}
+
+func Novo(pool *pgxpool.Pool) *Servico { return &Servico{pool} }
+
+// Vendas devolve as vendas do filtro, das mais novas para as mais antigas.
+func (s *Servico) Vendas(ctx context.Context, f Filtro) ([]Venda, error) {
+	var condicoes []string
+	var args []any
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	if f.EventoID != 0 {
+		condicoes = append(condicoes, "v.evento_id = "+arg(f.EventoID))
+	}
+	if f.Status != "" {
+		condicoes = append(condicoes, "v.status = "+arg(string(f.Status)))
+	}
+	switch f.Forma {
+	case Cartao:
+		condicoes = append(condicoes, "v.metodo = 'cartao'")
+	case PixAVista:
+		condicoes = append(condicoes, "v.metodo = 'pix' AND v.parcelas = 1")
+	case PixParcelado:
+		condicoes = append(condicoes, "v.metodo = 'pix' AND v.parcelas > 1")
+	}
+	if busca := strings.TrimSpace(f.Busca); busca != "" {
+		padrao := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(busca) + "%"
+		ou := []string{"v.nome ILIKE " + arg(padrao), "v.email ILIKE " + arg(padrao)}
+		if digitos := cpf.Limpar(busca); digitos != "" {
+			ou = append(ou, "c.cpf LIKE "+arg("%"+digitos+"%"))
+		}
+		condicoes = append(condicoes, "("+strings.Join(ou, " OR ")+")")
+	}
+	onde := ""
+	if len(condicoes) > 0 {
+		onde = "WHERE " + strings.Join(condicoes, " AND ")
+	}
+	linhas, err := s.pool.Query(ctx, `SELECT v.id, v.evento_id, e.nome, v.nome, c.cpf, v.email, v.telefone,
+		v.quantidade, v.valor_total_centavos, v.metodo, v.parcelas, v.status,
+		coalesce((SELECT sum(pg.valor_centavos - pg.devolvido_centavos) FROM pagamentos pg
+			JOIN parcelas p ON p.id = pg.parcela_id JOIN cobrancas cb ON cb.id = p.cobranca_id
+			WHERE cb.venda_id = v.id), 0),
+		CASE WHEN v.status IN ('rejeitada', 'expirada', 'cancelada') THEN 0
+			ELSE v.valor_total_centavos - coalesce((SELECT sum(p.valor_centavos) FROM parcelas p
+				JOIN cobrancas cb ON cb.id = p.cobranca_id
+				WHERE cb.venda_id = v.id AND p.quitada_em IS NOT NULL), 0) END,
+		v.criado_em
+		FROM vendas v JOIN eventos e ON e.id = v.evento_id JOIN clientes c ON c.id = v.cliente_id
+		`+onde+` ORDER BY v.id DESC LIMIT `+strconv.Itoa(MaxLinhas), args...)
+	if err != nil {
+		return nil, fmt.Errorf("listar vendas: %w", err)
+	}
+	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Venda])
+}
+
+// Alerta é um alerta de venda, como aparece na tela de alertas.
+type Alerta struct {
+	ID        int64
+	VendaID   int64
+	EventoID  int64
+	Evento    string
+	Comprador string
+	Mensagem  string
+	CriadoEm  time.Time
+}
+
+// Alertas devolve os alertas mais recentes primeiro.
+func (s *Servico) Alertas(ctx context.Context, limite int) ([]Alerta, error) {
+	linhas, err := s.pool.Query(ctx, `SELECT a.id, a.venda_id, v.evento_id, e.nome, v.nome, a.mensagem, a.criado_em
+		FROM alertas a JOIN vendas v ON v.id = a.venda_id JOIN eventos e ON e.id = v.evento_id
+		ORDER BY a.id DESC LIMIT $1`, limite)
+	if err != nil {
+		return nil, fmt.Errorf("listar alertas: %w", err)
+	}
+	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Alerta])
+}

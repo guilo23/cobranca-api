@@ -109,8 +109,8 @@ func TestAcessoSemLoginRecusado(t *testing.T) {
 		recusado(t, resp, r.padrao)
 	}
 	// Tornar uma rota pública precisa ser uma decisão explícita.
-	if quer := []string{"GET /static/", "GET /login", "POST /login", "POST /api/sincronizar",
-		"GET /formulario/{token}", "POST /formulario/{token}", "GET /pagar/{token}", "GET /pagar/{token}/qr.png",
+	if quer := []string{"GET /static/", "GET /login", "POST /login",
+		"GET /comprar/{token}", "POST /comprar/{token}", "GET /formulario/{token}", "POST /formulario/{token}", "GET /pagar/{token}", "GET /pagar/{token}/qr.png",
 		"POST /api/pagbank"}; !slices.Equal(publicas, quer) {
 		t.Errorf("rotas públicas = %v", publicas)
 	}
@@ -192,7 +192,7 @@ func TestFluxoDeEvento(t *testing.T) {
 	dados := url.Values{
 		"nome": {"Festa"}, "data": {"2099-06-10T20:00"}, "local": {"Salão"}, "preco": {"100,00"},
 		"capacidade": {"10"}, "limite_por_comprador": {"2"}, "vendas_inicio": {"2099-01-01T00:00"},
-		"vendas_fim": {"2099-06-01T00:00"}, "planilha": {"planilha-aaaaaaaaaaaaaaaa"},
+		"vendas_fim": {"2099-06-01T00:00"},
 	}
 	for _, passo := range []struct {
 		rota  string

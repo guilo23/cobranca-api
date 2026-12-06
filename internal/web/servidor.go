@@ -17,9 +17,10 @@ import (
 	"github.com/guilo23/cobranca-api/internal/aprovacao"
 	"github.com/guilo23/cobranca-api/internal/auth"
 	"github.com/guilo23/cobranca-api/internal/cobranca"
+	"github.com/guilo23/cobranca-api/internal/compra"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/pagbank"
-	"github.com/guilo23/cobranca-api/internal/sincronizacao"
+	"github.com/guilo23/cobranca-api/internal/visao"
 )
 
 //go:embed static
@@ -31,6 +32,8 @@ const (
 	chaveRecusa  = "recusa"
 	chaveLink    = "link"
 	duracao      = 12 * time.Hour
+	// Envios do formulário de compra por hora, por IP e por link.
+	enviosPorHora = 10
 )
 
 type Servidor struct {
@@ -38,21 +41,23 @@ type Servidor struct {
 	eventos  *evento.Servico
 	vendas   *aprovacao.Servico
 	cobranca *cobranca.Servico
+	compra   *compra.Servico
+	visao    *visao.Servico
 	sessoes  *scs.SessionManager
 	store    *pgxstore.PostgresStore
 	pool     *pgxpool.Pool
-	sinc     *sincronizacao.Servico // nil sem credencial do Google
-	token    string
 	links    bool // mostra o link do formulário no painel e no log
+	envios   *limitador
+	proxy    bool
+	publica  string // URL_PUBLICA, para montar o link de compra
 }
 
 type Opcoes struct {
-	CookieSecure  bool
-	Sincronizador *sincronizacao.Servico
-	SyncToken     string
-	MostrarLinks  bool
-	PagBank       pagbank.Cliente // nil: pagamento indisponível
-	URLPublica    string
+	CookieSecure bool
+	MostrarLinks bool
+	PagBank      pagbank.Cliente // nil: pagamento indisponível
+	URLPublica   string
+	ProxyReverso bool
 }
 
 // Novo monta o servidor. Chame Fechar ao encerrar.
@@ -69,12 +74,15 @@ func Novo(pool *pgxpool.Pool, op Opcoes) *Servidor {
 		eventos:  evento.Novo(pool, time.Now),
 		vendas:   aprovacao.Novo(pool, time.Now),
 		cobranca: cobranca.Novo(pool, op.PagBank, time.Now, op.URLPublica),
+		compra:   compra.Novo(pool, time.Now),
+		visao:    visao.Novo(pool),
 		sessoes:  sessoes,
 		store:    store,
 		pool:     pool,
-		sinc:     op.Sincronizador,
-		token:    op.SyncToken,
 		links:    op.MostrarLinks,
+		envios:   novoLimitador(enviosPorHora, time.Hour, time.Now),
+		proxy:    op.ProxyReverso,
+		publica:  op.URLPublica,
 	}
 }
 
@@ -93,9 +101,9 @@ func (s *Servidor) rotas() []rota {
 		{"GET /static/", true, http.FileServerFS(estaticos).ServeHTTP},
 		{"GET /login", true, s.telaLogin},
 		{"POST /login", true, s.entrar},
-		// Pública para o Apps Script; exige o token próprio.
-		{"POST /api/sincronizar", true, s.gatilho},
 		// Do comprador; protegidas pelo token do link.
+		{"GET /comprar/{token}", true, s.telaCompra},
+		{"POST /comprar/{token}", true, s.enviarCompra},
 		{"GET /formulario/{token}", true, s.telaFormulario},
 		{"POST /formulario/{token}", true, s.enviarFormulario},
 		{"GET /pagar/{token}", true, s.telaPagar},
@@ -103,8 +111,6 @@ func (s *Servidor) rotas() []rota {
 		// Do PagBank; exige assinatura válida.
 		{"POST /api/pagbank", true, s.webhookPagBank},
 		{"POST /logout", false, s.sair},
-		{"GET /sincronizacao", false, s.telaSincronizacao},
-		{"POST /sincronizacao/{id}", false, s.sincronizarAgora},
 		{"GET /{$}", false, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/eventos", http.StatusSeeOther)
 		}},
@@ -115,6 +121,11 @@ func (s *Servidor) rotas() []rota {
 		{"POST /eventos/{id}", false, s.atualizarEvento},
 		{"POST /eventos/{id}/publicar", false, s.publicarEvento},
 		{"POST /eventos/{id}/rascunho", false, s.despublicarEvento},
+		{"POST /eventos/{id}/links", false, s.gerarLinkDeCompra},
+		{"POST /links/{id}/revogar", false, s.revogarLinkDeCompra},
+		{"GET /vendas", false, s.telaVendas},
+		{"GET /vendas.csv", false, s.exportarVendas},
+		{"GET /alertas", false, s.telaAlertas},
 		{"GET /aprovacoes", false, s.telaAprovacoes},
 		{"POST /vendas/{id}/aprovar", false, s.aprovarVenda},
 		{"POST /vendas/{id}/rejeitar", false, s.rejeitarVenda},
@@ -228,7 +239,7 @@ func lerFormulario(r *http.Request) evento.Formulario {
 	return evento.Formulario{
 		Nome: v("nome"), Descricao: v("descricao"), Data: v("data"), Local: v("local"),
 		Preco: v("preco"), Capacidade: v("capacidade"), LimitePorComprador: v("limite_por_comprador"),
-		VendasInicio: v("vendas_inicio"), VendasFim: v("vendas_fim"), Planilha: v("planilha"),
+		VendasInicio: v("vendas_inicio"), VendasFim: v("vendas_fim"),
 	}
 }
 
@@ -273,8 +284,21 @@ func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	aviso := s.sessoes.PopString(r.Context(), chaveAviso)
-	render(w, r, http.StatusOK, paginaDetalhe(e, e.ParaFormulario(), nil, aviso))
+	s.mostrarDetalhe(w, r, e, e.ParaFormulario(), nil, http.StatusOK)
+}
+
+// mostrarDetalhe monta o detalhe do evento com os links de compra.
+func (s *Servidor) mostrarDetalhe(w http.ResponseWriter, r *http.Request, e evento.Evento, f evento.Formulario, erros evento.Erros, status int) {
+	links, err := s.compra.ListarLinks(r.Context(), e.ID)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	var rc recados
+	if status == http.StatusOK {
+		rc = s.lerRecados(r)
+	}
+	render(w, r, status, paginaDetalhe(e, f, erros, rc, telaLinks{links, s.baseDosLinks(r), time.Now()}))
 }
 
 func (s *Servidor) atualizarEvento(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +329,7 @@ func (s *Servidor) despublicarEvento(w http.ResponseWriter, r *http.Request) {
 func (s *Servidor) responder(w http.ResponseWriter, r *http.Request, e evento.Evento, f evento.Formulario, err error, aviso string) {
 	var erros evento.Erros
 	if errors.As(err, &erros) {
-		render(w, r, http.StatusUnprocessableEntity, paginaDetalhe(e, f, erros, ""))
+		s.mostrarDetalhe(w, r, e, f, erros, http.StatusUnprocessableEntity)
 		return
 	}
 	if err != nil {

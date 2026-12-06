@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guilo23/cobranca-api/internal/venda"
@@ -27,24 +26,16 @@ func Novo(pool *pgxpool.Pool, agora func() time.Time) *Servico {
 }
 
 const colunas = `id, nome, descricao, data, local, preco_centavos, capacidade,
-	limite_por_comprador, vendas_inicio, vendas_fim, coalesce(planilha_id, ''), status`
+	limite_por_comprador, vendas_inicio, vendas_fim, status`
 
 func ler(linha pgx.Row) (Evento, error) {
 	var e Evento
 	err := linha.Scan(&e.ID, &e.Nome, &e.Descricao, &e.Data, &e.Local, &e.PrecoCentavos,
-		&e.Capacidade, &e.LimitePorComprador, &e.VendasInicio, &e.VendasFim, &e.PlanilhaID, &e.Status)
+		&e.Capacidade, &e.LimitePorComprador, &e.VendasInicio, &e.VendasFim, &e.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Evento{}, ErrNaoEncontrado
 	}
 	return e, err
-}
-
-func traduzir(err error) error {
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.ConstraintName == "eventos_planilha_id_key" {
-		return Erros{"planilha": "Essa planilha já está em uso por outro evento."}
-	}
-	return err
 }
 
 // Criar salva um novo evento como rascunho.
@@ -56,12 +47,12 @@ func (s *Servico) Criar(ctx context.Context, f Formulario) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `INSERT INTO eventos
 		(nome, descricao, data, local, preco_centavos, capacidade, limite_por_comprador,
-		 vendas_inicio, vendas_fim, planilha_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nullif($10, '')) RETURNING id`,
+		 vendas_inicio, vendas_fim)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
 		e.Nome, e.Descricao, e.Data, e.Local, e.PrecoCentavos, e.Capacidade, e.LimitePorComprador,
-		e.VendasInicio, e.VendasFim, e.PlanilhaID).Scan(&id)
+		e.VendasInicio, e.VendasFim).Scan(&id)
 	if err != nil {
-		return 0, traduzir(err)
+		return 0, err
 	}
 	return id, nil
 }
@@ -71,8 +62,13 @@ func (s *Servico) Obter(ctx context.Context, id int64) (Evento, error) {
 	return ler(s.pool.QueryRow(ctx, "SELECT "+colunas+" FROM eventos WHERE id = $1", id))
 }
 
-// Bloquear lê o evento travando a linha até o fim da transação. Edição e
-// sincronização usam essa trava para não passarem uma por cima da outra.
+// Consultar lê o evento sem travar, dentro de uma transação ou no pool.
+func Consultar(ctx context.Context, q venda.Consulta, id int64) (Evento, error) {
+	return ler(q.QueryRow(ctx, "SELECT "+colunas+" FROM eventos WHERE id = $1", id))
+}
+
+// Bloquear lê o evento travando a linha até o fim da transação. Edição,
+// compra e aprovação usam essa trava para não passarem uma por cima da outra.
 func Bloquear(ctx context.Context, tx pgx.Tx, id int64) (Evento, error) {
 	return ler(tx.QueryRow(ctx, "SELECT "+colunas+" FROM eventos WHERE id = $1 FOR UPDATE", id))
 }
@@ -144,9 +140,6 @@ func travasDeVendas(ctx context.Context, tx pgx.Tx, atual, novo Evento, erros Er
 	if err != nil || !tem {
 		return err
 	}
-	if novo.PlanilhaID != atual.PlanilhaID {
-		erros.adicionar("planilha", "A planilha não pode ser trocada: o evento já tem vendas.")
-	}
 	ocupadas, err := venda.Ocupadas(ctx, tx, atual.ID)
 	if err != nil {
 		return err
@@ -169,10 +162,10 @@ func (s *Servico) alterar(ctx context.Context, id int64, mudar func(pgx.Tx, *Eve
 		}
 		_, err = tx.Exec(ctx, `UPDATE eventos SET nome = $2, descricao = $3, data = $4, local = $5,
 			preco_centavos = $6, capacidade = $7, limite_por_comprador = $8, vendas_inicio = $9,
-			vendas_fim = $10, planilha_id = nullif($11, ''), status = $12, atualizado_em = now()
+			vendas_fim = $10, status = $11, atualizado_em = now()
 			WHERE id = $1`,
 			e.ID, e.Nome, e.Descricao, e.Data, e.Local, e.PrecoCentavos, e.Capacidade,
-			e.LimitePorComprador, e.VendasInicio, e.VendasFim, e.PlanilhaID, e.Status)
-		return traduzir(err)
+			e.LimitePorComprador, e.VendasInicio, e.VendasFim, e.Status)
+		return err
 	})
 }

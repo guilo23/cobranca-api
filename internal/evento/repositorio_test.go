@@ -12,18 +12,13 @@ import (
 
 var agora = time.Date(2030, 1, 15, 12, 0, 0, 0, evento.Fuso)
 
-func formulario(planilha string) evento.Formulario {
+func formulario() evento.Formulario {
 	return evento.Formulario{
 		Nome: "Festa", Data: "2030-06-10T20:00", Local: "Salão", Preco: "1.234,56",
 		Capacidade: "200", LimitePorComprador: "4", VendasInicio: "2030-01-01T00:00",
-		VendasFim: "2030-06-10T18:00", Planilha: planilha,
+		VendasFim: "2030-06-10T18:00",
 	}
 }
-
-const (
-	planilhaA = "planilha-aaaaaaaaaaaaaaaa"
-	planilhaB = "planilha-bbbbbbbbbbbbbbbb"
-)
 
 func novoServico(t *testing.T) *evento.Servico {
 	pool := testebanco.Migrado(t)
@@ -42,7 +37,7 @@ func TestCriarObterListarPublicar(t *testing.T) {
 	ctx := context.Background()
 	s := novoServico(t)
 
-	id, err := s.Criar(ctx, formulario(planilhaA))
+	id, err := s.Criar(ctx, formulario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,9 +71,9 @@ func TestPublicarIncompletoOuNoPassado(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	campoComErro(t, s.Publicar(ctx, id), "planilha")
+	campoComErro(t, s.Publicar(ctx, id), "local")
 
-	f := formulario(planilhaA)
+	f := formulario()
 	f.Data, f.VendasInicio, f.VendasFim = "2030-01-15T12:00", "2030-01-01T00:00", "2030-01-10T00:00"
 	if err := s.Atualizar(ctx, id, f); err != nil {
 		t.Fatalf("rascunho aceita data passada: %v", err)
@@ -93,7 +88,7 @@ func TestEditarPublicado(t *testing.T) {
 	ctx := context.Background()
 	relogio := agora
 	s := evento.Novo(testebanco.Migrado(t), func() time.Time { return relogio })
-	id, err := s.Criar(ctx, formulario(planilhaA))
+	id, err := s.Criar(ctx, formulario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,17 +96,17 @@ func TestEditarPublicado(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	incompleto := formulario(planilhaA)
+	incompleto := formulario()
 	incompleto.Local = ""
 	campoComErro(t, s.Atualizar(ctx, id, incompleto), "local")
 
-	passado := formulario(planilhaA)
+	passado := formulario()
 	passado.Data, passado.VendasInicio, passado.VendasFim = "2030-01-02T00:00", "2029-12-01T00:00", "2030-01-01T00:00"
 	campoComErro(t, s.Atualizar(ctx, id, passado), "data")
 
 	// Depois que o evento acontece, ainda dá para corrigir o resto.
 	relogio = time.Date(2031, 1, 1, 0, 0, 0, 0, evento.Fuso)
-	corrigido := formulario(planilhaA)
+	corrigido := formulario()
 	corrigido.Nome = "Festa corrigida"
 	if err := s.Atualizar(ctx, id, corrigido); err != nil {
 		t.Fatal(err)
@@ -121,34 +116,11 @@ func TestEditarPublicado(t *testing.T) {
 	}
 }
 
-func TestPlanilhaUnica(t *testing.T) {
-	ctx := context.Background()
-	s := novoServico(t)
-	if _, err := s.Criar(ctx, formulario(planilhaA)); err != nil {
-		t.Fatal(err)
-	}
-	_, err := s.Criar(ctx, formulario(planilhaA))
-	campoComErro(t, err, "planilha")
-
-	id, err := s.Criar(ctx, formulario(planilhaB))
-	if err != nil {
-		t.Fatal(err)
-	}
-	campoComErro(t, s.Atualizar(ctx, id, formulario(planilhaA)), "planilha")
-
-	// Vários rascunhos sem planilha são permitidos.
-	for range 2 {
-		if _, err := s.Criar(ctx, evento.Formulario{Nome: "x"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func TestEventoInexistente(t *testing.T) {
 	ctx := context.Background()
 	s := novoServico(t)
 	_, errObter := s.Obter(ctx, 999)
-	for _, err := range []error{errObter, s.Atualizar(ctx, 999, formulario(planilhaA)), s.Publicar(ctx, 999), s.VoltarParaRascunho(ctx, 999)} {
+	for _, err := range []error{errObter, s.Atualizar(ctx, 999, formulario()), s.Publicar(ctx, 999), s.VoltarParaRascunho(ctx, 999)} {
 		if !errors.Is(err, evento.ErrNaoEncontrado) {
 			t.Errorf("erro = %v", err)
 		}

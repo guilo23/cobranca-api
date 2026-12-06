@@ -20,15 +20,15 @@ func montarVenda(t *testing.T, op Opcoes) (ambiente, string) {
 	var id int64
 	err := pool.QueryRow(context.Background(), `WITH e AS (
 			INSERT INTO eventos (nome, data, local, preco_centavos, capacidade, limite_por_comprador,
-				vendas_inicio, vendas_fim, planilha_id, status)
-			VALUES ('Festa', '2099-01-01', 'Salão', 10000, 10, 2, '2097-01-01', '2098-12-01', $1, 'publicado')
+				vendas_inicio, vendas_fim, status)
+			VALUES ('Festa', '2099-01-01', 'Salão', 10000, 10, 2, '2097-01-01', '2098-12-01', 'publicado')
 			RETURNING id),
 		c AS (INSERT INTO clientes (cpf, nome, email, telefone)
 			VALUES ('52998224725', 'Ana Compradora', 'ana@exemplo.com', '11999990000') RETURNING id)
-		INSERT INTO vendas (evento_id, linha_id, cliente_id, nome, email, telefone, quantidade,
-			preco_unitario_centavos, valor_total_centavos, metodo, parcelas, linha_vista)
-		SELECT e.id, '1', c.id, 'Ana Compradora', 'ana@exemplo.com', '11999990000', 2, 10000, 20000, 'pix', 1, 'x'
-		FROM e, c RETURNING id`, idDeTeste).Scan(&id)
+		INSERT INTO vendas (evento_id, cliente_id, nome, email, telefone, quantidade,
+			preco_unitario_centavos, valor_total_centavos, metodo, parcelas)
+		SELECT e.id, c.id, 'Ana Compradora', 'ana@exemplo.com', '11999990000', 2, 10000, 20000, 'pix', 1
+		FROM e, c RETURNING id`).Scan(&id)
 	if err != nil {
 		t.Fatal(err)
 	}
