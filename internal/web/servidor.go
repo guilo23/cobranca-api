@@ -16,7 +16,9 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/aprovacao"
 	"github.com/guilo23/cobranca-api/internal/auth"
+	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/pagbank"
 	"github.com/guilo23/cobranca-api/internal/sincronizacao"
 )
 
@@ -35,6 +37,7 @@ type Servidor struct {
 	usuarios *auth.Usuarios
 	eventos  *evento.Servico
 	vendas   *aprovacao.Servico
+	cobranca *cobranca.Servico
 	sessoes  *scs.SessionManager
 	store    *pgxstore.PostgresStore
 	pool     *pgxpool.Pool
@@ -48,6 +51,8 @@ type Opcoes struct {
 	Sincronizador *sincronizacao.Servico
 	SyncToken     string
 	MostrarLinks  bool
+	PagBank       pagbank.Cliente // nil: pagamento indisponível
+	URLPublica    string
 }
 
 // Novo monta o servidor. Chame Fechar ao encerrar.
@@ -63,6 +68,7 @@ func Novo(pool *pgxpool.Pool, op Opcoes) *Servidor {
 		usuarios: auth.Novo(pool),
 		eventos:  evento.Novo(pool, time.Now),
 		vendas:   aprovacao.Novo(pool, time.Now),
+		cobranca: cobranca.Novo(pool, op.PagBank, time.Now, op.URLPublica),
 		sessoes:  sessoes,
 		store:    store,
 		pool:     pool,
@@ -92,6 +98,10 @@ func (s *Servidor) rotas() []rota {
 		// Do comprador; protegidas pelo token do link.
 		{"GET /formulario/{token}", true, s.telaFormulario},
 		{"POST /formulario/{token}", true, s.enviarFormulario},
+		{"GET /pagar/{token}", true, s.telaPagar},
+		{"GET /pagar/{token}/qr.png", true, s.imagemQR},
+		// Do PagBank; exige assinatura válida.
+		{"POST /api/pagbank", true, s.webhookPagBank},
 		{"POST /logout", false, s.sair},
 		{"GET /sincronizacao", false, s.telaSincronizacao},
 		{"POST /sincronizacao/{id}", false, s.sincronizarAgora},
@@ -112,6 +122,8 @@ func (s *Servidor) rotas() []rota {
 		{"POST /vendas/{id}/reenviar-formulario", false, s.reenviarFormulario},
 		{"GET /vendas/{id}/expirar", false, s.telaExpirar},
 		{"POST /vendas/{id}/expirar", false, s.expirarVenda},
+		{"POST /vendas/{id}/link-pagamento", false, s.novoLinkPagamento},
+		{"POST /vendas/{id}/liberar-entrada", false, s.liberarEntrada},
 	}
 }
 

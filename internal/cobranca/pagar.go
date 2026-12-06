@@ -1,0 +1,209 @@
+package cobranca
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/guilo23/cobranca-api/internal/encargos"
+	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/pagbank"
+	"github.com/guilo23/cobranca-api/internal/venda"
+)
+
+const (
+	validadeCheckout = 24 * time.Hour
+	// Checkout que vence antes disso não é reaproveitado.
+	folgaCheckout = 30 * time.Minute
+)
+
+// Destino é o que a página do link mostra.
+type Destino struct {
+	Evento        string
+	Numero, Total int // parcela n de total
+	ValorCentavos int64
+	Quitada       bool
+	// Pix: o copia e cola e até quando vale. Cartão: a URL do Checkout.
+	QRTexto     string
+	ValidoAte   time.Time
+	URLCheckout string
+}
+
+// fimDoDia é 23:59:59 do dia de t em America/Sao_Paulo.
+func fimDoDia(t time.Time) time.Time {
+	a, m, d := t.In(evento.Fuso).Date()
+	return time.Date(a, m, d, 23, 59, 59, 0, evento.Fuso)
+}
+
+type dadosDaParcela struct {
+	parcelaID, vendaID int64
+	metodo             string
+	comprador          pagbank.Comprador
+	evento             string
+	numero, total      int
+	parcela            encargos.Parcela
+	regra              encargos.Regra
+	quitada            bool
+}
+
+// Pagar devolve o QR do dia ou o Checkout válido da parcela do token,
+// criando um no PagBank só se ainda não houver.
+func (s *Servico) Pagar(ctx context.Context, token string) (d Destino, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		p, err := lerParcela(ctx, tx, hash(token))
+		if err != nil {
+			return err
+		}
+		d = Destino{Evento: p.evento, Numero: p.numero, Total: p.total, Quitada: p.quitada}
+		if p.quitada {
+			return nil
+		}
+		agora := s.agora()
+		d.ValorCentavos = encargos.ValorDoDia(p.parcela, p.regra, agora)
+		if achou, err := reaproveitar(ctx, tx, p, agora, &d); achou || err != nil {
+			return err
+		}
+		if s.pb == nil {
+			return ErrIndisponivel
+		}
+		return s.criarNoPagBank(ctx, tx, p, token, agora, &d)
+	})
+	return d, err
+}
+
+// lerParcela trava a venda (compartilhada, só para não ser encerrada no meio)
+// e a parcela, que serializa os acessos ao mesmo link.
+func lerParcela(ctx context.Context, tx pgx.Tx, h []byte) (dadosDaParcela, error) {
+	var p dadosDaParcela
+	err := tx.QueryRow(ctx, `SELECT p.id, c.venda_id FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
+		WHERE p.link_token_hash = $1`, h).Scan(&p.parcelaID, &p.vendaID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, ErrLinkInvalido
+	}
+	if err != nil {
+		return p, err
+	}
+	var st venda.Status
+	err = tx.QueryRow(ctx, `SELECT v.status, v.metodo, v.nome, v.email, cl.cpf, e.nome
+		FROM vendas v JOIN clientes cl ON cl.id = v.cliente_id JOIN eventos e ON e.id = v.evento_id
+		WHERE v.id = $1 FOR SHARE OF v`, p.vendaID).Scan(&st, &p.metodo, &p.comprador.Nome,
+		&p.comprador.Email, &p.comprador.CPF, &p.evento)
+	if err != nil {
+		return p, err
+	}
+	// Venda paga ainda mostra a confirmação; encerrada desliga o link.
+	if !st.Cobravel() && st != venda.Paga {
+		return p, ErrLinkInvalido
+	}
+	var quitada *time.Time
+	err = tx.QueryRow(ctx, `SELECT p.numero, p.valor_centavos, p.vencimento, p.quitada_em,
+			(SELECT count(*) FROM parcelas o WHERE o.cobranca_id = p.cobranca_id),
+			c.multa_bp, c.juros_mes_bp, c.dias_no_mes
+		FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
+		WHERE p.id = $1 AND p.link_token_hash = $2 FOR NO KEY UPDATE OF p`, p.parcelaID, h).Scan(
+		&p.numero, &p.parcela.ValorCentavos, &p.parcela.Vencimento, &quitada, &p.total,
+		&p.regra.MultaBP, &p.regra.JurosMesBP, &p.regra.DiasNoMes)
+	if errors.Is(err, pgx.ErrNoRows) { // link trocado enquanto esperava a trava
+		return p, ErrLinkInvalido
+	}
+	p.quitada = quitada != nil
+	return p, err
+}
+
+// reaproveitar procura o QR do dia, com o mesmo valor, ou um Checkout ainda válido.
+func reaproveitar(ctx context.Context, tx pgx.Tx, p dadosDaParcela, agora time.Time, d *Destino) (bool, error) {
+	var err error
+	if p.metodo == "pix" {
+		err = tx.QueryRow(ctx, `SELECT qr_texto, valido_ate FROM pedidos_pagbank
+			WHERE parcela_id = $1 AND tipo = 'pix' AND qr_texto IS NOT NULL AND valido_ate > $2
+				AND valido_ate <= $3 AND valor_centavos = $4
+			ORDER BY id DESC LIMIT 1`, p.parcelaID, agora, fimDoDia(agora), d.ValorCentavos).Scan(&d.QRTexto, &d.ValidoAte)
+	} else {
+		err = tx.QueryRow(ctx, `SELECT link_checkout, valido_ate FROM pedidos_pagbank
+			WHERE parcela_id = $1 AND tipo = 'checkout' AND link_checkout IS NOT NULL
+				AND inativado_em IS NULL AND valido_ate > $2
+			ORDER BY id DESC LIMIT 1`, p.parcelaID, agora.Add(folgaCheckout)).Scan(&d.URLCheckout, &d.ValidoAte)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Servico) urlWebhook() string {
+	if s.url == "" {
+		return ""
+	}
+	return s.url + "/api/pagbank"
+}
+
+// criarNoPagBank grava a tentativa fora da transação, antes de chamar a API:
+// se o PagBank criar o pedido e a resposta se perder, o webhook ainda o
+// reconhece pelo reference_id. A parcela não é duplicada; no máximo fica um
+// pedido órfão no PagBank.
+func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcela, token string, agora time.Time, d *Destino) error {
+	tipo, validade := "pix", fimDoDia(agora)
+	if p.metodo == "cartao" {
+		tipo, validade = "checkout", agora.Add(validadeCheckout)
+	}
+	ref := fmt.Sprintf("parcela-%d-%s", p.parcelaID, strings.ToLower(rand.Text()[:10]))
+	var pedidoID int64
+	if err := s.pool.QueryRow(ctx, `INSERT INTO pedidos_pagbank (parcela_id, tipo, reference_id, valor_centavos, valido_ate)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id`, p.parcelaID, tipo, ref, d.ValorCentavos, validade).Scan(&pedidoID); err != nil {
+		return err
+	}
+	descricao := fmt.Sprintf("Ingressos %s - parcela %d de %d", p.evento, p.numero, p.total)
+	falhou := func(err error) error {
+		slog.Warn("criar no PagBank", "pedido", pedidoID, "erro", err)
+		if _, e := s.pool.Exec(context.WithoutCancel(ctx),
+			"UPDATE pedidos_pagbank SET falha = $2 WHERE id = $1", pedidoID, err.Error()); e != nil {
+			slog.Error("registrar falha do PagBank", "pedido", pedidoID, "erro", e)
+		}
+		return err
+	}
+	if tipo == "pix" {
+		ped, err := s.pb.CriarPedidoPix(ctx, pagbank.NovoPix{ReferenceID: ref, Descricao: descricao,
+			ValorCentavos: d.ValorCentavos, ValidoAte: validade, Comprador: p.comprador, NotificacaoURL: s.urlWebhook()})
+		if err != nil {
+			return falhou(err)
+		}
+		d.QRTexto, d.ValidoAte = ped.QRTexto, validade
+		_, err = tx.Exec(ctx, "UPDATE pedidos_pagbank SET pagbank_id = $2, qr_texto = $3 WHERE id = $1",
+			pedidoID, ped.ID, ped.QRTexto)
+		return err
+	}
+	retorno := ""
+	if s.url != "" {
+		retorno = s.url + "/pagar/" + token
+	}
+	ch, err := s.pb.CriarCheckout(ctx, pagbank.NovoCheckout{ReferenceID: ref, Descricao: descricao,
+		ValorCentavos: d.ValorCentavos, ValidoAte: validade, Comprador: p.comprador,
+		NotificacaoURL: s.urlWebhook(), RetornoURL: retorno})
+	if err != nil {
+		return falhou(err)
+	}
+	d.URLCheckout, d.ValidoAte = ch.LinkPagamento, validade
+	_, err = tx.Exec(ctx, "UPDATE pedidos_pagbank SET pagbank_id = $2, link_checkout = $3 WHERE id = $1",
+		pedidoID, ch.ID, ch.LinkPagamento)
+	return err
+}
+
+// QRTexto devolve o copia e cola válido do link, sem criar nada; serve à
+// imagem do QR.
+func (s *Servico) QRTexto(ctx context.Context, token string) (texto string, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT pp.qr_texto FROM pedidos_pagbank pp
+		JOIN parcelas p ON p.id = pp.parcela_id
+		WHERE p.link_token_hash = $1 AND p.quitada_em IS NULL AND pp.tipo = 'pix'
+			AND pp.qr_texto IS NOT NULL AND pp.valido_ate > $2
+		ORDER BY pp.id DESC LIMIT 1`, hash(token), s.agora()).Scan(&texto)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrLinkInvalido
+	}
+	return texto, err
+}

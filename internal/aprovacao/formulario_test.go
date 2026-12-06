@@ -47,7 +47,7 @@ func TestEnviarTitulares(t *testing.T) {
 	if f.VendaID != id || f.Quantidade != 2 || f.Evento.ID != ev || f.Comprador != "Pessoa 1" {
 		t.Fatalf("formulário = %+v", f)
 	}
-	err = a.svc.EnviarTitulares(ctx, token, titulares("  Ana   Souza ", "529.982.247-25", "Bruno", cpfB))
+	err = a.enviar(ctx, token, titulares("  Ana   Souza ", "529.982.247-25", "Bruno", cpfB))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,14 +70,14 @@ func TestTitularesInvalidosNaoConsomemOLink(t *testing.T) {
 	token := a.aprovar(a.venda(ev, "1"))
 	ctx := context.Background()
 
-	if e := erros(t, a.svc.EnviarTitulares(ctx, token, titulares("Ana", cpfA))); e["geral"] == "" {
+	if e := erros(t, a.enviar(ctx, token, titulares("Ana", cpfA))); e["geral"] == "" {
 		t.Fatalf("erros = %v", e)
 	}
-	e := erros(t, a.svc.EnviarTitulares(ctx, token, titulares(" ", "123", "Bruno", cpfB)))
+	e := erros(t, a.enviar(ctx, token, titulares(" ", "123", "Bruno", cpfB)))
 	if len(e) != 2 || e["nome.0"] == "" || e["cpf.0"] == "" {
 		t.Fatalf("erros = %v", e)
 	}
-	if err := a.svc.EnviarTitulares(ctx, token, titulares("Ana", cpfA, "Bruno", cpfB)); err != nil {
+	if err := a.enviar(ctx, token, titulares("Ana", cpfA, "Bruno", cpfB)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -89,12 +89,12 @@ func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 
 	// Usado.
 	usado := a.aprovar(a.venda(ev, "1"))
-	if err := a.svc.EnviarTitulares(ctx, usado, titulares("Ana", cpfA)); err != nil {
+	if err := a.enviar(ctx, usado, titulares("Ana", cpfA)); err != nil {
 		t.Fatal(err)
 	}
 	_, err := a.svc.AbrirFormulario(ctx, usado)
 	invalido(t, err)
-	invalido(t, a.svc.EnviarTitulares(ctx, usado, titulares("Ana", cpfC)))
+	invalido(t, a.enviar(ctx, usado, titulares("Ana", cpfC)))
 
 	// Expirado: vale até 24h depois.
 	id := a.venda(ev, "2")
@@ -106,18 +106,18 @@ func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 	a.agora = inicio.Add(aprovacao.Validade)
 	_, err = a.svc.AbrirFormulario(ctx, token)
 	invalido(t, err)
-	invalido(t, a.svc.EnviarTitulares(ctx, token, titulares("Bia", cpfB)))
+	invalido(t, a.enviar(ctx, token, titulares("Bia", cpfB)))
 
 	// Desconhecido.
-	invalido(t, a.svc.EnviarTitulares(ctx, "nao-existe", titulares("Bia", cpfB)))
+	invalido(t, a.enviar(ctx, "nao-existe", titulares("Bia", cpfB)))
 
 	// Reenviar gera token novo e invalida o anterior.
 	novo, err := a.svc.ReenviarFormulario(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	invalido(t, a.svc.EnviarTitulares(ctx, token, titulares("Bia", cpfB)))
-	if err := a.svc.EnviarTitulares(ctx, novo, titulares("Bia", cpfB)); err != nil {
+	invalido(t, a.enviar(ctx, token, titulares("Bia", cpfB)))
+	if err := a.enviar(ctx, novo, titulares("Bia", cpfB)); err != nil {
 		t.Fatal(err)
 	}
 	_, err = a.svc.ReenviarFormulario(ctx, id)
@@ -131,7 +131,7 @@ func TestVendaNaoExpiraSozinha(t *testing.T) {
 	semTitulares := a.venda(ev, "1")
 	semPagamento := a.venda(ev, "2")
 	a.aprovar(semTitulares)
-	if err := a.svc.EnviarTitulares(ctx, a.aprovar(semPagamento), titulares("Bia", cpfB)); err != nil {
+	if err := a.enviar(ctx, a.aprovar(semPagamento), titulares("Bia", cpfB)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -163,7 +163,7 @@ func TestExpirarDesligaOLink(t *testing.T) {
 	if err := a.svc.Expirar(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	invalido(t, a.svc.EnviarTitulares(ctx, token, titulares("Ana", cpfA)))
+	invalido(t, a.enviar(ctx, token, titulares("Ana", cpfA)))
 	// Pendente não expira: rejeita-se.
 	ev2 := a.evento(planilhaB, [3]string{"1", cpfA, "1"})
 	recusa(t, a.svc.Expirar(ctx, a.venda(ev2, "1")))
@@ -176,24 +176,24 @@ func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 
 	// No mesmo formulário.
 	um := a.aprovar(a.venda(ev, "1"))
-	e := erros(t, a.svc.EnviarTitulares(ctx, um, titulares("Ana", cpfD, "Outra Ana", "390.533.447-05")))
+	e := erros(t, a.enviar(ctx, um, titulares("Ana", cpfD, "Outra Ana", "390.533.447-05")))
 	if e["cpf.1"] == "" || e["cpf.0"] != "" {
 		t.Fatalf("erros = %v", e)
 	}
-	if err := a.svc.EnviarTitulares(ctx, um, titulares("Ana", cpfD, "Bruno", cpfA)); err != nil {
+	if err := a.enviar(ctx, um, titulares("Ana", cpfD, "Bruno", cpfA)); err != nil {
 		t.Fatal(err)
 	}
 
 	// Em outra venda do mesmo evento; a mensagem não diz quem usa o CPF.
 	dois := a.aprovar(a.venda(ev, "2"))
-	e = erros(t, a.svc.EnviarTitulares(ctx, dois, titulares("Ana", cpfD)))
+	e = erros(t, a.enviar(ctx, dois, titulares("Ana", cpfD)))
 	if e["cpf.0"] != "Este CPF já é titular de um ingresso deste evento." {
 		t.Fatalf("erros = %v", e)
 	}
 
 	// Em outro evento o CPF está livre: a reserva é por evento.
 	outro := a.evento(planilhaB, [3]string{"1", cpfB, "1"})
-	if err := a.svc.EnviarTitulares(ctx, a.aprovar(a.venda(outro, "1")), titulares("Ana", cpfD)); err != nil {
+	if err := a.enviar(ctx, a.aprovar(a.venda(outro, "1")), titulares("Ana", cpfD)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -201,7 +201,7 @@ func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 	if err := a.svc.Expirar(ctx, a.venda(ev, "1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.svc.EnviarTitulares(ctx, dois, titulares("Ana", cpfD)); err != nil {
+	if err := a.enviar(ctx, dois, titulares("Ana", cpfD)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -231,7 +231,7 @@ func TestFormulariosSimultaneosComOMesmoCPF(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, token := range tokens {
 		wg.Go(func() {
-			err := a.svc.EnviarTitulares(context.Background(), token, titulares("Ana", cpfD))
+			err := a.enviar(context.Background(), token, titulares("Ana", cpfD))
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil {
@@ -249,4 +249,9 @@ func TestFormulariosSimultaneosComOMesmoCPF(t *testing.T) {
 	if aceitos != 1 || n != 1 {
 		t.Fatalf("aceitos = %d, titulares = %d; quer 1", aceitos, n)
 	}
+}
+
+func (a *ambiente) enviar(ctx context.Context, token string, ts []aprovacao.Titular) error {
+	_, err := a.svc.EnviarTitulares(ctx, token, ts)
+	return err
 }

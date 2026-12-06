@@ -30,9 +30,7 @@ const Validade = 24 * time.Hour
 var ErrNaoEncontrada = errors.New("venda não encontrada")
 
 // Recusa explica por que a ação não foi feita. Pode ser mostrada no painel.
-type Recusa string
-
-func (r Recusa) Error() string { return string(r) }
+type Recusa = venda.Recusa
 
 type Servico struct {
 	pool    *pgxpool.Pool
@@ -136,6 +134,16 @@ func (s *Servico) Expirar(ctx context.Context, vendaID int64) error {
 		if st != venda.AguardandoTitulares && st != venda.AguardandoPagamento {
 			return jaEsta(st)
 		}
+		// Expirar é só para quem nunca pagou; com pagamento, cancela-se.
+		var pagou bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pagamentos pg
+			JOIN parcelas p ON p.id = pg.parcela_id JOIN cobrancas c ON c.id = p.cobranca_id
+			WHERE c.venda_id = $1)`, vendaID).Scan(&pagou); err != nil {
+			return err
+		}
+		if pagou {
+			return Recusa("A venda já tem pagamento registrado e não pode ser expirada.")
+		}
 		_, err = tx.Exec(ctx, `UPDATE vendas SET status = 'expirada', formulario_token_hash = NULL,
 			formulario_valido_ate = NULL, atualizado_em = now() WHERE id = $1`, vendaID)
 		return err
@@ -171,11 +179,12 @@ type Resumo struct {
 	Status             venda.Status
 	FormularioValido   *time.Time
 	AtualizadoEm       time.Time
+	BloqueioMotivo     *string // entrada bloqueada por devolução
 }
 
 const consultaResumo = `SELECT v.id, v.evento_id, e.nome, v.linha_id, v.nome, c.cpf,
 	v.email, v.telefone, v.quantidade, v.valor_total_centavos, v.metodo, v.parcelas, v.status,
-	v.formulario_valido_ate, v.atualizado_em
+	v.formulario_valido_ate, v.atualizado_em, v.bloqueio_motivo
 	FROM vendas v JOIN eventos e ON e.id = v.evento_id JOIN clientes c ON c.id = v.cliente_id
 	WHERE `
 
@@ -184,6 +193,15 @@ func (s *Servico) Listar(ctx context.Context, st venda.Status) ([]Resumo, error)
 	linhas, err := s.pool.Query(ctx, consultaResumo+`v.status = $1 ORDER BY v.id`, st)
 	if err != nil {
 		return nil, fmt.Errorf("listar vendas: %w", err)
+	}
+	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Resumo])
+}
+
+// ListarBloqueadas devolve as vendas com a entrada bloqueada.
+func (s *Servico) ListarBloqueadas(ctx context.Context) ([]Resumo, error) {
+	linhas, err := s.pool.Query(ctx, consultaResumo+`v.entrada_bloqueada_em IS NOT NULL ORDER BY v.entrada_bloqueada_em`)
+	if err != nil {
+		return nil, fmt.Errorf("listar bloqueadas: %w", err)
 	}
 	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Resumo])
 }

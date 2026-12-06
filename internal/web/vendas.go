@@ -26,7 +26,7 @@ func (s *Servidor) lerRecados(r *http.Request) recados {
 
 // voltar trata o resultado de uma ação sobre a venda e redireciona.
 func (s *Servidor) voltar(w http.ResponseWriter, r *http.Request, destino string, err error, aviso string) {
-	if recusa, ok := errors.AsType[aprovacao.Recusa](err); ok {
+	if recusa, ok := errors.AsType[venda.Recusa](err); ok {
 		s.sessoes.Put(r.Context(), chaveRecusa, recusa.Error())
 	} else if err != nil {
 		falha(w, r, err)
@@ -38,12 +38,11 @@ func (s *Servidor) voltar(w http.ResponseWriter, r *http.Request, destino string
 }
 
 // guardarLink só mostra o link no ambiente local, enquanto não há e-mail.
-func (s *Servidor) guardarLink(r *http.Request, vendaID int64, token string) {
-	if !s.links || token == "" {
+func (s *Servidor) guardarLink(r *http.Request, vendaID int64, link string) {
+	if !s.links {
 		return
 	}
-	link := "/formulario/" + token
-	slog.Info("link do formulário", "venda", vendaID, "link", link)
+	slog.Info("link para o comprador", "venda", vendaID, "link", link)
 	s.sessoes.Put(r.Context(), chaveLink, link)
 }
 
@@ -72,7 +71,7 @@ func (s *Servidor) aprovarVenda(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := s.vendas.Aprovar(r.Context(), id)
 	if err == nil {
-		s.guardarLink(r, id, token)
+		s.guardarLink(r, id, "/formulario/"+token)
 	}
 	s.voltar(w, r, "/aprovacoes", err, "Venda aprovada. O formulário dos titulares está liberado.")
 }
@@ -97,7 +96,12 @@ func (s *Servidor) telaCobrancas(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaCobrancas(semTitulares, semPagamento, s.lerRecados(r)))
+	bloqueadas, err := s.vendas.ListarBloqueadas(r.Context())
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaCobrancas(semTitulares, semPagamento, bloqueadas, s.lerRecados(r)))
 }
 
 func (s *Servidor) reenviarFormulario(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +111,7 @@ func (s *Servidor) reenviarFormulario(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := s.vendas.ReenviarFormulario(r.Context(), id)
 	if err == nil {
-		s.guardarLink(r, id, token)
+		s.guardarLink(r, id, "/formulario/"+token)
 	}
 	s.voltar(w, r, "/cobrancas", err, "Link novo gerado. O anterior deixou de valer.")
 }
@@ -130,7 +134,34 @@ func (s *Servidor) expirarVenda(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.voltar(w, r, "/cobrancas", s.vendas.Expirar(r.Context(), id), "Venda expirada. As vagas foram liberadas.")
+	err := s.vendas.Expirar(r.Context(), id)
+	if err == nil {
+		// Se falhar, a consulta periódica tenta de novo.
+		if e := s.cobranca.InativarCheckouts(r.Context()); e != nil {
+			slog.Warn("inativar checkouts", "erro", e)
+		}
+	}
+	s.voltar(w, r, "/cobrancas", err, "Venda expirada. As vagas foram liberadas.")
+}
+
+func (s *Servidor) novoLinkPagamento(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	token, err := s.cobranca.NovoLink(r.Context(), id)
+	if err == nil {
+		s.guardarLink(r, id, "/pagar/"+token)
+	}
+	s.voltar(w, r, "/cobrancas", err, "Link de pagamento novo gerado. O anterior deixou de valer.")
+}
+
+func (s *Servidor) liberarEntrada(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	s.voltar(w, r, "/cobrancas", s.cobranca.LiberarEntrada(r.Context(), id), "Entrada liberada.")
 }
 
 // telaTitulares é o estado da tela do formulário do comprador.
@@ -178,7 +209,7 @@ func (s *Servidor) enviarFormulario(w http.ResponseWriter, r *http.Request) {
 			titulares[i].CPF = cpfs[i]
 		}
 	}
-	err := s.vendas.EnviarTitulares(r.Context(), token, titulares)
+	link, err := s.vendas.EnviarTitulares(r.Context(), token, titulares)
 	if erros, ok := errors.AsType[aprovacao.Erros](err); ok {
 		var f aprovacao.Formulario
 		if f, err = s.vendas.AbrirFormulario(r.Context(), token); err == nil {
@@ -194,5 +225,10 @@ func (s *Servidor) enviarFormulario(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaTitularesRecebidos())
+	if s.links {
+		slog.Info("link de pagamento", "link", "/pagar/"+link)
+	} else {
+		link = ""
+	}
+	render(w, r, http.StatusOK, paginaTitularesRecebidos(link))
 }

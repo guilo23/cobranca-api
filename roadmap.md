@@ -10,7 +10,7 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 5. Cobrança: e-mail com um link de pagamento fixo por parcela (ADR 0001). O pedido no PagBank só é criado quando o comprador abre o link.
    - Cartão: o link redireciona para um Checkout (24h; parcelamento escolhido na página); vencido, cria outro.
    - Pix à vista: QR da API de Pedidos com o valor do dia, válido até 23:59; reaproveitado no mesmo dia.
-   - Pix parcelado: parcela 1 na hora; as demais, um e-mail com o link 3 dias antes de cada vencimento.
+   - Pix parcelado: parcela 1 na hora; as demais, um e-mail com o link 7 dias antes de cada vencimento (ADR 0008).
 6. Webhook confirma o pagamento; uma consulta periódica dos pedidos em aberto recupera webhook perdido.
 7. Após o 1º pagamento: um PDF por ingresso, em e-mails separados, só para o comprador
 8. Portaria faz o check-in pelo QR
@@ -67,6 +67,11 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Formulário com erro não consome o link. Linha apagada na planilha antes da aprovação continua cancelando a venda.
 - Até a Fase 5 (Gmail), as 24h do link contam da geração, e `MOSTRAR_LINKS=true` (só ambiente local) mostra o link no painel e no log.
 - A cobrança (parcelas) é criada na Fase 4, inclusive para as vendas que já estiverem aguardando pagamento.
+- Cada cobrança guarda a regra de encargos (multa, juros, mês de 30 dias) vigente na criação; uma regra nova vale só para vendas novas. O valor de uma parcela num dia é calculado num único lugar (`internal/encargos`).
+- Fase 4 gera o link só da 1ª parcela; as demais ganham link na Fase 6. Até o Gmail, com `MOSTRAR_LINKS=true`, o link de pagamento aparece na página "Titulares recebidos" e no log; o admin pode gerar um link novo (invalida o anterior).
+- Sem `PAGBANK_TOKEN`, a página de pagamento mostra "pagamento indisponível". Sem `URL_PUBLICA`, não há webhook e só a consulta periódica confirma pagamentos (o cartão depende do webhook: a consulta do Checkout não documenta os pedidos).
+- Estorno ou `CANCELED` visto no pedido, sem registro do admin, bloqueia a entrada e alerta; "Liberar entrada" no painel desfaz o bloqueio.
+- Pedido Pix: `customer.tax_id` é obrigatório; vai o CPF do comprador.
 - Cobrança = conjunto das parcelas de uma venda, criada quando o comprador envia os titulares. Vocabulário em `GLOSSARY.md`.
 - Centavos restantes na 1ª parcela. Mínimo por QR de R$ 1,00 (confirmar no sandbox).
 - A 1ª parcela (ou o pagamento à vista, e o cartão) não tem vencimento, multa nem juros; sem pagamento, o admin expira a venda.
@@ -107,7 +112,9 @@ usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos,
 
 ## Pendências externas
 - [ ] Conta PagBank, chave Pix e token de sandbox
-- [ ] Sandbox: QR vencido ainda pode ser pago? Mínimo por QR? Nome do cabeçalho de idempotência?
+- [ ] Sandbox: QR vencido ainda pode ser pago (a doc diz que a cobrança Pix não paga é cancelada na validade)? Mínimo por QR? Nome do cabeçalho de idempotência (não documentado)?
+- [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? Formato do aviso de `CHARGEBACK` (não documentado). Endpoint da chave pública (`/public-keys/webhook` ou `?type=webhook`) e codificação da assinatura (DER?).
+- [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank.
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
 - [ ] Gmail dedicado; Gmail API (escopo gmail.send; modo "Teste" expira o acesso em 7 dias: publicar em "Em produção")
 - [ ] Jurídico: política de reembolso e contrato com multa por inadimplência recorrente (CDC arts. 49, 52 e 53)
@@ -120,9 +127,9 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 1. Base, migrations, login e cadastro de eventos. Testes: banco vazio sobe; validações do evento; acesso sem login recusado.
 - [x] 2. Sheets. Testes: não duplica; linhas inválidas com motivo; limite e capacidade com concorrência.
 - [x] 3. Aprovação e formulário. Testes: aprovação dupla gera um efeito; aprovação concorrente com a sincronização não perde a venda; token expirado ou usado recusado; venda não expira sozinha; CPF de titular repetido (inclusive em formulários simultâneos) recusado.
-- [ ] 4. PagBank e webhooks. Testes: soma das parcelas = total; timeout pode deixar pedido órfão no PagBank, mas não duplica a parcela; mesmo QR reaproveitado no dia; webhook repetido ou fora de ordem; webhook perdido recuperado pela consulta; QR vencido pago não quita e gera alerta; chargeback bloqueia.
+- [x] 4. PagBank e webhooks. Testes: soma das parcelas = total; timeout pode deixar pedido órfão no PagBank, mas não duplica a parcela; mesmo QR reaproveitado no dia; webhook repetido ou fora de ordem; webhook perdido recuperado pela consulta; QR vencido pago não quita e gera alerta; chargeback bloqueia.
 - [ ] 5. Gmail com fila. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
-- [ ] 6. Parcelas, atraso e cancelamento. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; e-mail 3 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
+- [ ] 6. Parcelas, atraso e cancelamento. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
 - [ ] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [ ] 9. Visão geral, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.

@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -18,6 +20,11 @@ type Config struct {
 	// Só em ambiente local: mostra no painel e no log o link do formulário,
 	// enquanto não há envio de e-mail.
 	MostrarLinks bool
+	// Sem token, o pagamento fica indisponível.
+	PagBankToken string
+	PagBankURL   string // sandbox ou produção
+	// Endereço público (https) do sistema: webhook e retorno do Checkout.
+	URLPublica string
 }
 
 // Carregar recebe a função de leitura (os.Getenv em produção).
@@ -46,6 +53,22 @@ func Carregar(env func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("MOSTRAR_LINKS inválida: %q", v)
 		}
 		c.MostrarLinks = b
+	}
+	c.PagBankToken = env("PAGBANK_TOKEN")
+	switch env("PAGBANK_AMBIENTE") {
+	case "", "sandbox":
+		c.PagBankURL = "https://sandbox.api.pagseguro.com"
+	case "producao":
+		c.PagBankURL = "https://api.pagseguro.com"
+	default:
+		return Config{}, fmt.Errorf("PAGBANK_AMBIENTE deve ser sandbox ou producao: %q", env("PAGBANK_AMBIENTE"))
+	}
+	if v := strings.TrimRight(env("URL_PUBLICA"), "/"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return Config{}, fmt.Errorf("URL_PUBLICA precisa ser https://dominio: %q", v)
+		}
+		c.URLPublica = v
 	}
 	if c.SyncToken = env("SYNC_TOKEN"); c.SyncToken != "" && len(c.SyncToken) < 32 {
 		return Config{}, errors.New("SYNC_TOKEN precisa ter pelo menos 32 caracteres")

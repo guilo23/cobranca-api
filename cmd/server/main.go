@@ -24,7 +24,9 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/auth"
 	"github.com/guilo23/cobranca-api/internal/banco"
+	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/config"
+	"github.com/guilo23/cobranca-api/internal/pagbank"
 	"github.com/guilo23/cobranca-api/internal/planilha"
 	"github.com/guilo23/cobranca-api/internal/sincronizacao"
 	"github.com/guilo23/cobranca-api/internal/web"
@@ -61,18 +63,30 @@ func executar(args []string) error {
 		return criarUsuario(ctx, auth.Novo(pool), args[1:])
 	}
 
-	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, SyncToken: cfg.SyncToken, MostrarLinks: cfg.MostrarLinks}
+	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, SyncToken: cfg.SyncToken, MostrarLinks: cfg.MostrarLinks,
+		URLPublica: cfg.URLPublica}
+	var wg sync.WaitGroup
+	agendadores, pararAgendadores := context.WithCancel(ctx)
+	// Roda antes de pool.Close: espera as execuções em andamento pararem.
+	defer func() { pararAgendadores(); wg.Wait() }()
+	if cfg.PagBankToken != "" {
+		cliente := pagbank.NovoHTTP(cfg.PagBankURL, cfg.PagBankToken)
+		opcoes.PagBank = cliente
+		consulta := cobranca.Novo(pool, cliente, time.Now, cfg.URLPublica)
+		wg.Go(func() { consulta.Agendar(agendadores, 5*time.Minute) })
+		if cfg.URLPublica == "" {
+			slog.Warn("sem URL_PUBLICA: sem webhook; Pix só pela consulta periódica, cartão sem confirmação")
+		}
+	} else {
+		slog.Warn("pagamento desligado: PAGBANK_TOKEN não definido")
+	}
 	if cfg.GoogleCredenciais != "" {
 		leitor, err := planilha.NovoGoogle([]byte(cfg.GoogleCredenciais))
 		if err != nil {
 			return err
 		}
 		opcoes.Sincronizador = sincronizacao.Novo(pool, leitor, time.Now)
-		agendador, pararAgendador := context.WithCancel(ctx)
-		var wg sync.WaitGroup
-		wg.Go(func() { opcoes.Sincronizador.Agendar(agendador, 5*time.Minute) })
-		// Roda antes de pool.Close: espera a execução em andamento parar.
-		defer func() { pararAgendador(); wg.Wait() }()
+		wg.Go(func() { opcoes.Sincronizador.Agendar(agendadores, 5*time.Minute) })
 	} else {
 		slog.Warn("sincronização desligada: GOOGLE_CREDENTIALS_BASE64 não definida")
 	}

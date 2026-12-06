@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/guilo23/cobranca-api/internal/aprovacao"
+	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
 )
 
@@ -76,7 +77,7 @@ templ paginaAprovacoes(pendentes []aprovacao.Resumo, rc recados) {
 	}
 }
 
-templ paginaCobrancas(semTitulares, semPagamento []aprovacao.Resumo, rc recados) {
+templ paginaCobrancas(semTitulares, semPagamento, bloqueadas []aprovacao.Resumo, rc recados) {
 	@painel("Cobranças") {
 		@mostrarRecados(rc)
 		<h2>Formulários pendentes</h2>
@@ -105,9 +106,28 @@ templ paginaCobrancas(semTitulares, semPagamento []aprovacao.Resumo, rc recados)
 			<section class="cartao">
 				@resumoDaVenda(v)
 				<div class="acoes">
+					<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/link-pagamento")) }>
+						<button type="submit">Novo link de pagamento</button>
+					</form>
 					<a class="botao perigo" href={ templ.SafeURL(rotaVenda(v.ID, "/expirar")) }>Expirar venda</a>
 				</div>
 			</section>
+		}
+		if len(bloqueadas) > 0 {
+			<h2>Entrada bloqueada</h2>
+			for _, v := range bloqueadas {
+				<section class="cartao">
+					@resumoDaVenda(v)
+					if v.BloqueioMotivo != nil {
+						<p class="erro">{ *v.BloqueioMotivo }</p>
+					}
+					<div class="acoes">
+						<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/liberar-entrada")) }>
+							<button type="submit">Liberar entrada</button>
+						</form>
+					</div>
+				</section>
+			}
 		}
 	}
 }
@@ -183,11 +203,66 @@ templ paginaLinkInvalido() {
 	}
 }
 
-templ paginaTitularesRecebidos() {
+// link só vem preenchido no ambiente local (MOSTRAR_LINKS).
+templ paginaTitularesRecebidos(link string) {
 	@publica("Titulares recebidos") {
 		<section class="cartao">
 			<h1>Titulares recebidos</h1>
-			<p>Obrigado! Em breve você recebe por e-mail as instruções de pagamento.</p>
+			<p>Obrigado! Em breve você recebe por e-mail o link de pagamento.</p>
+			if link != "" {
+				<p class="aviso">
+					Link de pagamento (só no ambiente local): <a href={ templ.SafeURL("/pagar/" + link) }>{ "/pagar/" + link }</a>
+				</p>
+			}
+		</section>
+	}
+}
+
+func parcelaTexto(d cobranca.Destino) string {
+	if d.Total == 1 {
+		return "Pagamento à vista"
+	}
+	return "Parcela " + strconv.Itoa(d.Numero) + " de " + strconv.Itoa(d.Total)
+}
+
+templ paginaPix(token string, d cobranca.Destino) {
+	@publica("Pagamento") {
+		<section class="cartao">
+			<h1>{ d.Evento }</h1>
+			<p>{ parcelaTexto(d) }: <strong>{ dinheiro.Reais(d.ValorCentavos) }</strong></p>
+			<img class="qr" src={ "/pagar/" + token + "/qr.png" } alt="QR Code Pix" width="240" height="240"/>
+			<label>
+				Pix copia e cola
+				<textarea readonly rows="4">{ d.QRTexto }</textarea>
+			</label>
+			<p><small>Este QR vale até { quando(d.ValidoAte) }. Depois disso, abra este mesmo link de novo para gerar outro.</small></p>
+		</section>
+	}
+}
+
+templ paginaParcelaQuitada(d cobranca.Destino) {
+	@publica("Pagamento confirmado") {
+		<section class="cartao">
+			<h1>Pagamento confirmado</h1>
+			<p>{ parcelaTexto(d) } de { d.Evento } já está paga. Obrigado!</p>
+		</section>
+	}
+}
+
+templ paginaPagamentoInvalido() {
+	@publica("Link inválido") {
+		<section class="cartao">
+			<h1>Link de pagamento inválido</h1>
+			<p>Este link não vale mais. Fale com quem fez a sua venda.</p>
+		</section>
+	}
+}
+
+templ paginaPagamentoIndisponivel() {
+	@publica("Pagamento indisponível") {
+		<section class="cartao">
+			<h1>Pagamento indisponível no momento</h1>
+			<p>Não foi possível gerar o pagamento agora. Tente de novo em alguns minutos.</p>
 		</section>
 	}
 }

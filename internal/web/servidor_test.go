@@ -110,7 +110,8 @@ func TestAcessoSemLoginRecusado(t *testing.T) {
 	}
 	// Tornar uma rota pública precisa ser uma decisão explícita.
 	if quer := []string{"GET /static/", "GET /login", "POST /login", "POST /api/sincronizar",
-		"GET /formulario/{token}", "POST /formulario/{token}"}; !slices.Equal(publicas, quer) {
+		"GET /formulario/{token}", "POST /formulario/{token}", "GET /pagar/{token}", "GET /pagar/{token}/qr.png",
+		"POST /api/pagbank"}; !slices.Equal(publicas, quer) {
 		t.Errorf("rotas públicas = %v", publicas)
 	}
 	if n := a.contarEventos(t); n != 0 {

@@ -22,6 +22,20 @@ const (
 	Cancelada           Status = "cancelada"
 )
 
+// Recusa explica por que uma ação sobre a venda não foi feita. Pode ser
+// mostrada no painel.
+type Recusa string
+
+func (r Recusa) Error() string { return string(r) }
+
+// Cobravel diz se a venda ainda recebe pagamentos.
+func (s Status) Cobravel() bool {
+	return s == AguardandoPagamento || s == Parcelando || s == Inadimplente
+}
+
+// Ativa diz se a venda ocupa vaga.
+func (s Status) Ativa() bool { return s != Rejeitada && s != Expirada && s != Cancelada }
+
 // Texto é o status para mostrar na tela.
 func (s Status) Texto() string { return strings.ReplaceAll(string(s), "_", " ") }
 

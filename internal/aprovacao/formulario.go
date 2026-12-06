@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/cpf"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/venda"
@@ -57,11 +58,12 @@ func (s *Servico) AbrirFormulario(ctx context.Context, token string) (Formulario
 	return f, err
 }
 
-// EnviarTitulares grava os titulares, consome o token e deixa a venda
-// aguardando pagamento. Com Erros, nada muda e o link continua valendo.
-func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares []Titular) error {
+// EnviarTitulares grava os titulares, consome o token, cria a cobrança e
+// deixa a venda aguardando pagamento. Devolve o token do link de pagamento
+// da 1ª parcela. Com Erros, nada muda e o link do formulário continua valendo.
+func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares []Titular) (linkPagamento string, err error) {
 	h := hash(token)
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var vendaID int64
 		err := tx.QueryRow(ctx, "SELECT id FROM vendas WHERE formulario_token_hash = $1", h).Scan(&vendaID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -118,8 +120,13 @@ func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares [
 		}
 		_, err = tx.Exec(ctx, `UPDATE vendas SET status = 'aguardando_pagamento', formulario_token_hash = NULL,
 			formulario_valido_ate = NULL, atualizado_em = now() WHERE id = $1`, vendaID)
+		if err != nil {
+			return err
+		}
+		linkPagamento, err = cobranca.Criar(ctx, tx, vendaID)
 		return err
 	})
+	return linkPagamento, err
 }
 
 // conferir normaliza nomes e CPFs e valida o que não depende do banco.
