@@ -18,13 +18,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/venda"
 )
 
-// Validade do link do formulário. Enquanto não há envio de e-mail (Fase 5),
-// conta da geração do link.
-const Validade = 24 * time.Hour
+// Validade do link do formulário. Conta do envio efetivo do e-mail.
+const Validade = email.ValidadeDoFormulario
 
 var ErrNaoEncontrada = errors.New("venda não encontrada")
 
@@ -65,8 +65,9 @@ func jaEsta(st venda.Status) error {
 	return Recusa(fmt.Sprintf("Nada foi feito: a venda está %s.", st.Texto()))
 }
 
-// Aprovar libera a venda para o formulário dos titulares e devolve o token do
-// link. Uma segunda aprovação não tem efeito e devolve Recusa.
+// Aprovar libera a venda para o formulário dos titulares, enfileira o e-mail
+// com o link e devolve o token. Uma segunda aprovação não tem efeito e
+// devolve Recusa.
 func (s *Servico) Aprovar(ctx context.Context, vendaID int64) (token string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		e, st, err := travar(ctx, tx, vendaID)
@@ -79,7 +80,7 @@ func (s *Servico) Aprovar(ctx context.Context, vendaID int64) (token string, err
 		if e.Status != evento.Publicado {
 			return Recusa("O evento está em rascunho. Publique-o para aprovar vendas.")
 		}
-		token, err = s.novoFormulario(ctx, tx, vendaID)
+		token, err = novoFormulario(ctx, tx, vendaID, email.PrioridadeFormulario)
 		return err
 	})
 	return token, err
@@ -105,7 +106,8 @@ func (s *Servico) Rejeitar(ctx context.Context, vendaID int64, motivo string) er
 	})
 }
 
-// ReenviarFormulario gera um token novo, o que invalida o anterior.
+// ReenviarFormulario gera um token novo, o que invalida o anterior, e
+// enfileira o e-mail de novo. Um e-mail anterior ainda na fila é cancelado.
 func (s *Servico) ReenviarFormulario(ctx context.Context, vendaID int64) (token string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		_, st, err := travar(ctx, tx, vendaID)
@@ -115,7 +117,7 @@ func (s *Servico) ReenviarFormulario(ctx context.Context, vendaID int64) (token 
 		if st != venda.AguardandoTitulares {
 			return jaEsta(st)
 		}
-		token, err = s.novoFormulario(ctx, tx, vendaID)
+		token, err = novoFormulario(ctx, tx, vendaID, email.PrioridadeReenvio)
 		return err
 	})
 	return token, err
@@ -145,16 +147,24 @@ func (s *Servico) Expirar(ctx context.Context, vendaID int64) error {
 		}
 		_, err = tx.Exec(ctx, `UPDATE vendas SET status = 'expirada', formulario_token_hash = NULL,
 			formulario_valido_ate = NULL, atualizado_em = now() WHERE id = $1`, vendaID)
-		return err
+		if err != nil {
+			return err
+		}
+		return email.Cancelar(ctx, tx, vendaID)
 	})
 }
 
-// novoFormulario grava o hash de um token novo; o token só existe na resposta.
-func (s *Servico) novoFormulario(ctx context.Context, tx pgx.Tx, vendaID int64) (string, error) {
+// novoFormulario grava o hash de um token novo e enfileira o e-mail. A
+// validade fica vazia até o e-mail sair (o link não abre antes); o token
+// fica só no e-mail da fila, até o envio.
+func novoFormulario(ctx context.Context, tx pgx.Tx, vendaID int64, p email.Prioridade) (string, error) {
 	token := rand.Text()
 	_, err := tx.Exec(ctx, `UPDATE vendas SET status = 'aguardando_titulares', formulario_token_hash = $2,
-		formulario_valido_ate = $3, atualizado_em = now() WHERE id = $1`,
-		vendaID, hash(token), s.agora().Add(Validade))
+		formulario_valido_ate = NULL, atualizado_em = now() WHERE id = $1`, vendaID, hash(token))
+	if err != nil {
+		return "", err
+	}
+	err = email.Enfileirar(ctx, tx, email.Pedido{VendaID: vendaID, Tipo: email.Formulario, Prioridade: p, Token: token})
 	return token, err
 }
 

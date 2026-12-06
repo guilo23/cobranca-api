@@ -89,6 +89,8 @@ templ paginaCobrancas(semTitulares, semPagamento, bloqueadas []aprovacao.Resumo,
 				@resumoDaVenda(v)
 				if v.FormularioValido != nil {
 					<p>Link válido até { quando(*v.FormularioValido) }.</p>
+				} else {
+					<p>E-mail com o link na fila de envio. As 24 horas contam do envio.</p>
 				}
 				<div class="acoes">
 					<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/reenviar-formulario")) }>

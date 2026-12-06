@@ -2,9 +2,11 @@ package web
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/guilo23/cobranca-api/internal/compra"
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/visao"
 )
@@ -303,8 +305,31 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 
 // ---------- Alertas ----------
 
-templ paginaAlertas(alertas []visao.Alerta) {
+templ paginaAlertas(alertas []visao.Alerta, fila email.Situacao, agora time.Time) {
 	@painel("Alertas") {
+		<div class="cartao">
+			<h2>Fila de e-mail</h2>
+			<p>
+				switch fila.NaFila {
+					case 0:
+						Nenhum e-mail esperando.
+					case 1:
+						1 e-mail esperando.
+					default:
+						{ strconv.Itoa(fila.NaFila) } e-mails esperando.
+				}
+			</p>
+			if fila.Pausada(agora) {
+				<p class="erro alerta">
+					Envio pausado até { quando(*fila.PausadaAte) }:
+					if fila.Motivo == "autorizacao" {
+						o Gmail recusou a autorização. O envio é tentado de novo a cada hora.
+					} else {
+						limite de envio do Gmail atingido.
+					}
+				</p>
+			}
+		</div>
 		<div class="cartao">
 			if len(alertas) == 0 {
 				<p>Nenhum alerta.</p>
@@ -317,8 +342,12 @@ templ paginaAlertas(alertas []visao.Alerta) {
 						for _, a := range alertas {
 							<tr>
 								<td>{ quando(a.CriadoEm) }</td>
-								<td><a href={ templ.SafeURL(caminho(a.EventoID, "")) }>{ a.Evento }</a></td>
-								<td>#{ idTexto(a.VendaID) } · { a.Comprador }</td>
+								if a.VendaID != nil {
+									<td><a href={ templ.SafeURL(caminho(*a.EventoID, "")) }>{ a.Evento }</a></td>
+									<td>#{ idTexto(*a.VendaID) } · { a.Comprador }</td>
+								} else {
+									<td colspan="2">Geral</td>
+								}
 								<td>{ a.Mensagem }</td>
 							</tr>
 						}

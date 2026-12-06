@@ -8,7 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/guilo23/cobranca-api/internal/email"
+	emailfalso "github.com/guilo23/cobranca-api/internal/email/falso"
 	"github.com/guilo23/cobranca-api/internal/testebanco"
 )
 
@@ -56,6 +59,26 @@ func (a ambiente) postar(t *testing.T, rota string, dados url.Values) string {
 
 var linkDoFormulario = regexp.MustCompile(`href="(/formulario/[A-Z0-9]+)"`)
 
+// entregar envia os e-mails da fila, como o agendador faria.
+func (a ambiente) entregar(t *testing.T) {
+	t.Helper()
+	fila := email.NovaFila(a.pool, &emailfalso.Enviador{}, "https://ingressos.exemplo", time.Now)
+	if err := fila.Processar(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// aprovar aprova a venda, entrega o e-mail e devolve o link do formulário.
+func (a ambiente) aprovar(t *testing.T, venda string) string {
+	t.Helper()
+	m := linkDoFormulario.FindStringSubmatch(a.postar(t, venda+"/aprovar", nil))
+	if m == nil {
+		t.Fatal("aprovação sem link")
+	}
+	a.entregar(t)
+	return m[1]
+}
+
 func TestFluxoDeAprovacaoEFormulario(t *testing.T) {
 	a, venda := montarVenda(t, Opcoes{MostrarLinks: true})
 	a.entrar(t)
@@ -72,6 +95,14 @@ func TestFluxoDeAprovacaoEFormulario(t *testing.T) {
 		t.Fatalf("aprovação sem link: %s", corpo)
 	}
 	link := m[1]
+	// Até o e-mail sair, o link não abre: as 24h contam do envio.
+	if resp, _ := a.pedir(t, "GET", link, nil); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("link antes do envio: %d", resp.StatusCode)
+	}
+	if _, corpo := a.pedir(t, "GET", "/cobrancas", nil); !strings.Contains(corpo, "E-mail com o link na fila de envio.") {
+		t.Fatal("cobranças sem o aviso da fila")
+	}
+	a.entregar(t)
 	if corpo := a.postar(t, venda+"/aprovar", nil); !strings.Contains(corpo, "Nada foi feito: a venda está aguardando titulares.") {
 		t.Fatal("segunda aprovação sem recusa")
 	}
@@ -121,7 +152,7 @@ func TestLinkSoApareceComAOpcao(t *testing.T) {
 		t.Fatal("link mostrado sem MOSTRAR_LINKS")
 	}
 	corpo = a.postar(t, venda+"/reenviar-formulario", nil)
-	if !strings.Contains(corpo, "Link novo gerado.") || strings.Contains(corpo, "/formulario/") {
+	if !strings.Contains(corpo, "Link novo gerado") || strings.Contains(corpo, "/formulario/") {
 		t.Fatal("link mostrado sem MOSTRAR_LINKS")
 	}
 }

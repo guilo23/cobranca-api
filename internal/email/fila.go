@@ -1,0 +1,270 @@
+package email
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/guilo23/cobranca-api/internal/evento"
+)
+
+const (
+	// Um e-mail "enviando" há mais que isso teve o envio interrompido (o
+	// processo caiu): volta para a fila, com o mesmo link (ADR 0005).
+	envioPerdido = 5 * time.Minute
+	// Falha de autorização: tenta de novo a cada hora.
+	esperaAutorizacao = time.Hour
+	// Cota sem hora indicada pelo Gmail.
+	esperaCota = time.Hour
+	// Falhas temporárias seguidas antes de desistir do e-mail e alertar.
+	maxTentativas = 10
+
+	motivoCota        = "cota"
+	motivoAutorizacao = "autorizacao"
+)
+
+// Fila envia os e-mails enfileirados.
+type Fila struct {
+	pool     *pgxpool.Pool
+	enviador Enviador
+	base     string // início dos links, sem barra no fim
+	agora    func() time.Time
+}
+
+// NovaFila recebe o enviador, o endereço base dos links e o relógio.
+func NovaFila(pool *pgxpool.Pool, enviador Enviador, base string, agora func() time.Time) *Fila {
+	return &Fila{pool, enviador, base, agora}
+}
+
+// Agendar processa a fila ao iniciar e a cada intervalo, até o contexto acabar.
+func (f *Fila) Agendar(ctx context.Context, intervalo time.Duration) {
+	relogio := time.NewTicker(intervalo)
+	defer relogio.Stop()
+	for {
+		if err := f.Processar(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("fila de e-mail", "erro", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-relogio.C:
+		}
+	}
+}
+
+// pego é um e-mail retirado da fila para envio.
+type pego struct {
+	id, vendaID int64
+	tipo        Tipo
+	parcela     *int
+	para, token string
+	tentativas  int
+}
+
+// Processar envia os e-mails prontos, um por vez, até a fila esvaziar ou
+// pausar. Pode rodar em paralelo consigo mesma: cada e-mail sai uma vez.
+func (f *Fila) Processar(ctx context.Context) error {
+	for ctx.Err() == nil {
+		var pausada bool
+		if err := f.pool.QueryRow(ctx, "SELECT coalesce(pausada_ate > $1, false) FROM fila_de_email",
+			f.agora()).Scan(&pausada); err != nil {
+			return err
+		}
+		if pausada {
+			return nil
+		}
+		e, ok, err := f.pegar(ctx)
+		if err != nil || !ok {
+			return err
+		}
+		m, err := f.montar(ctx, e)
+		if err == nil {
+			err = f.enviador.Enviar(ctx, m)
+		} else {
+			err = fmt.Errorf("%w: %w", errMontar, err)
+		}
+		// Registra mesmo com o contexto encerrado: o envio pode ter saído.
+		if err := f.registrar(context.WithoutCancel(ctx), e, err); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errMontar = errors.New("montar e-mail")
+
+// pegar marca o próximo e-mail como "enviando". SKIP LOCKED: duas execuções
+// não pegam o mesmo e-mail.
+func (f *Fila) pegar(ctx context.Context) (pego, bool, error) {
+	agora := f.agora()
+	var e pego
+	err := f.pool.QueryRow(ctx, `UPDATE emails SET status = 'enviando', enviando_desde = $1,
+			tentativas = tentativas + 1
+		WHERE id = (SELECT id FROM emails
+			WHERE (status = 'pendente' AND proxima_em <= $1) OR (status = 'enviando' AND enviando_desde < $2)
+			ORDER BY prioridade, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING id, venda_id, tipo, parcela, para, token, tentativas`,
+		agora, agora.Add(-envioPerdido)).Scan(&e.id, &e.vendaID, &e.tipo, &e.parcela, &e.para, &e.token, &e.tentativas)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pego{}, false, nil
+	}
+	return e, err == nil, err
+}
+
+// montar busca os dados da venda e escreve a mensagem.
+func (f *Fila) montar(ctx context.Context, e pego) (Mensagem, error) {
+	var d dados
+	if err := f.pool.QueryRow(ctx, `SELECT v.nome, e.nome, v.quantidade, v.metodo, coalesce(v.parcelas, 1)
+		FROM vendas v JOIN eventos e ON e.id = v.evento_id WHERE v.id = $1`, e.vendaID).Scan(
+		&d.Comprador, &d.Evento, &d.Quantidade, &d.Metodo, &d.DeTotal); err != nil {
+		return Mensagem{}, err
+	}
+	switch e.tipo {
+	case Formulario:
+		d.Link = f.base + "/formulario/" + e.token
+	case Pagamento:
+		d.Link = f.base + "/pagar/" + e.token
+		d.Parcela = *e.parcela
+		if err := f.pool.QueryRow(ctx, `SELECT p.valor_centavos FROM parcelas p
+			JOIN cobrancas c ON c.id = p.cobranca_id WHERE c.venda_id = $1 AND p.numero = $2`,
+			e.vendaID, d.Parcela).Scan(&d.ValorCentavos); err != nil {
+			return Mensagem{}, err
+		}
+	}
+	assunto, texto, html, err := escrever(e.tipo, d)
+	return Mensagem{Para: e.para, NomePara: d.Comprador, Assunto: assunto, Texto: texto, HTML: html}, err
+}
+
+// registrar grava o resultado do envio.
+func (f *Fila) registrar(ctx context.Context, e pego, errEnvio error) error {
+	agora := f.agora()
+	cota, ehCota := errors.AsType[ErroDeCota](errEnvio)
+	switch {
+	case errEnvio == nil:
+		return pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error { return f.enviado(ctx, tx, e, agora) })
+
+	case ehCota:
+		ate := cota.Ate
+		if !ate.After(agora) {
+			ate = agora.Add(esperaCota)
+		}
+		return f.pausar(ctx, e, ate, motivoCota, fmt.Sprintf(
+			"Limite de envio do Gmail atingido. O envio de e-mails está pausado até %s; os e-mails continuam na fila.",
+			ate.In(evento.Fuso).Format("02/01 15:04")))
+
+	case errors.Is(errEnvio, ErrAutorizacao):
+		return f.pausar(ctx, e, agora.Add(esperaAutorizacao), motivoAutorizacao,
+			"O Gmail recusou a autorização. O envio de e-mails está parado e será tentado de novo a cada hora. "+
+				"Gere outro GMAIL_REFRESH_TOKEN com o comando autorizar-gmail.")
+
+	case errors.Is(errEnvio, ErrRecusado), errors.Is(errEnvio, errMontar):
+		slog.Warn("e-mail recusado", "email", e.id, "venda", e.vendaID, "erro", errEnvio)
+		return f.falhou(ctx, e, errEnvio, fmt.Sprintf(
+			"O e-mail para %s não pôde ser enviado: %v. Confira o endereço e gere o link de novo.", e.para, errEnvio))
+
+	case e.tentativas >= maxTentativas:
+		slog.Warn("e-mail desistido", "email", e.id, "venda", e.vendaID, "erro", errEnvio)
+		return f.falhou(ctx, e, errEnvio, fmt.Sprintf(
+			"O e-mail para %s falhou %d vezes e saiu da fila: %v. Gere o link de novo.", e.para, e.tentativas, errEnvio))
+	}
+
+	// Falha temporária ou resultado desconhecido: sai de novo, com o mesmo link.
+	slog.Warn("e-mail volta para a fila", "email", e.id, "tentativas", e.tentativas, "erro", errEnvio)
+	_, err := f.pool.Exec(ctx, `UPDATE emails SET status = 'pendente', enviando_desde = NULL,
+		proxima_em = $2, ultimo_erro = $3 WHERE id = $1 AND status = 'enviando'`,
+		e.id, agora.Add(espera(e.tentativas)), errEnvio.Error())
+	return err
+}
+
+// espera cresce a cada tentativa: 1, 2, 4… minutos, até uma hora.
+func espera(tentativas int) time.Duration {
+	d := time.Minute << min(max(tentativas-1, 0), 6)
+	return min(d, time.Hour)
+}
+
+// enviado fecha o e-mail. No formulário, as 24h do link começam agora, se o
+// link ainda for o deste e-mail.
+func (f *Fila) enviado(ctx context.Context, tx pgx.Tx, e pego, agora time.Time) error {
+	if e.tipo == Formulario {
+		h := sha256.Sum256([]byte(e.token))
+		if _, err := tx.Exec(ctx, `UPDATE vendas SET formulario_valido_ate = $3, atualizado_em = now()
+			WHERE id = $1 AND formulario_token_hash = $2 AND formulario_valido_ate IS NULL`,
+			e.vendaID, h[:], agora.Add(ValidadeDoFormulario)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'enviado', enviado_em = $2, enviando_desde = NULL,
+		token = NULL, ultimo_erro = NULL WHERE id = $1 AND status = 'enviando'`, e.id, agora); err != nil {
+		return err
+	}
+	// Um envio certo prova que a autorização e a cota voltaram.
+	_, err := tx.Exec(ctx, "UPDATE fila_de_email SET pausada_ate = NULL, motivo = NULL WHERE motivo IS NOT NULL")
+	return err
+}
+
+// pausar devolve o e-mail à fila, sem contar a tentativa, e pausa a fila.
+// Alerta só quando o motivo muda, para não repetir o alerta a cada hora.
+func (f *Fila) pausar(ctx context.Context, e pego, ate time.Time, motivo, alerta string) error {
+	slog.Warn("fila de e-mail pausada", "motivo", motivo, "ate", ate)
+	return pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'pendente', enviando_desde = NULL,
+			tentativas = tentativas - 1, proxima_em = $2, ultimo_erro = $3 WHERE id = $1 AND status = 'enviando'`,
+			e.id, f.agora(), motivo); err != nil {
+			return err
+		}
+		var anterior *string
+		if err := tx.QueryRow(ctx, "SELECT motivo FROM fila_de_email FOR UPDATE").Scan(&anterior); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE fila_de_email SET pausada_ate = $1, motivo = $2", ate, motivo); err != nil {
+			return err
+		}
+		if anterior != nil && *anterior == motivo {
+			return nil
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO alertas (mensagem) VALUES ($1)", alerta)
+		return err
+	})
+}
+
+// falhou tira o e-mail da fila e alerta, ligado à venda.
+func (f *Fila) falhou(ctx context.Context, e pego, errEnvio error, alerta string) error {
+	return pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'falhou', enviando_desde = NULL, token = NULL,
+			ultimo_erro = $2 WHERE id = $1 AND status = 'enviando'`, e.id, errEnvio.Error()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO alertas (venda_id, mensagem) VALUES ($1, $2)", e.vendaID, alerta)
+		return err
+	})
+}
+
+// Situacao é o estado da fila para o painel.
+type Situacao struct {
+	NaFila     int
+	PausadaAte *time.Time
+	Motivo     string // cota ou autorizacao; vazio sem pausa
+}
+
+// Pausada diz se a fila está parada agora.
+func (s Situacao) Pausada(agora time.Time) bool {
+	return s.PausadaAte != nil && s.PausadaAte.After(agora)
+}
+
+// ConsultarSituacao lê o estado da fila.
+func ConsultarSituacao(ctx context.Context, pool *pgxpool.Pool) (Situacao, error) {
+	var s Situacao
+	var motivo *string
+	err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM emails WHERE status IN ('pendente', 'enviando')),
+		pausada_ate, motivo FROM fila_de_email`).Scan(&s.NaFila, &s.PausadaAte, &motivo)
+	if motivo != nil {
+		s.Motivo = *motivo
+	}
+	return s, err
+}

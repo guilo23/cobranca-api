@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/guilo23/cobranca-api/internal/compra"
+	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/venda"
 	"github.com/guilo23/cobranca-api/internal/visao"
@@ -201,5 +202,10 @@ func (s *Servidor) telaAlertas(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaAlertas(alertas))
+	fila, err := email.ConsultarSituacao(r.Context(), s.pool)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaAlertas(alertas, fila, time.Now()))
 }

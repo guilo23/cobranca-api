@@ -76,6 +76,14 @@ _Avoid_: Baixa
 Encerramento definitivo de uma venda: invalida os ingressos, libera as vagas e para de cobrar. Não implica devolver dinheiro.
 _Avoid_: Estorno, expiração (que é outro desfecho)
 
+**Fila de e-mail**:
+E-mails à espera de envio pelo Gmail, por prioridade e ordem de chegada. Pausa por limite do Gmail ou falha de autorização, sem perder nenhum e-mail.
+_Avoid_: Envio (para o e-mail que ainda não saiu)
+
+**Reenvio**:
+E-mail pedido pelo admin com um link novo ("Reenviar link", "Novo link de pagamento"). Tem a menor prioridade da fila e invalida o link anterior.
+_Avoid_: Nova tentativa (que reenvia o mesmo link, sozinha)
+
 **Expiração**:
 Encerramento, só por ação do admin, de uma venda que ainda não teve nenhum pagamento. Libera as vagas.
 _Avoid_: Cancelamento

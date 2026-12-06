@@ -1,0 +1,124 @@
+package email
+
+import (
+	"bytes"
+	htmltemplate "html/template"
+	"strconv"
+	"strings"
+	texttemplate "text/template"
+
+	"github.com/guilo23/cobranca-api/internal/dinheiro"
+)
+
+// dados preenchem os textos. Vêm do banco na hora do envio; o link, do token
+// guardado no e-mail.
+type dados struct {
+	Comprador, Evento string
+	Quantidade        int
+	Link              string
+	// Só no pagamento.
+	Metodo           string // pix ou cartao
+	Parcela, DeTotal int    // parcela N de M (M = 1 no cartão e no Pix à vista)
+	ValorCentavos    int64
+}
+
+func (d dados) Ingressos() string {
+	if d.Quantidade == 1 {
+		return "1 ingresso"
+	}
+	return strconv.Itoa(d.Quantidade) + " ingressos"
+}
+
+func (d dados) Valor() string { return dinheiro.Reais(d.ValorCentavos) }
+
+// Instrucao diz o que pagar, sem o link.
+func (d dados) Instrucao() string {
+	switch {
+	case d.Metodo == "cartao":
+		return "pague " + d.Valor() + " com cartão de crédito"
+	case d.DeTotal <= 1:
+		return "pague " + d.Valor() + " por Pix"
+	}
+	return "pague a " + strconv.Itoa(d.Parcela) + "ª parcela (de " + strconv.Itoa(d.DeTotal) + "), de " +
+		d.Valor() + ", por Pix"
+}
+
+// Os textos são rascunhos para o negócio ajustar.
+var textos = map[Tipo]struct{ assunto, texto, html string }{
+	Formulario: {
+		assunto: `Informe os titulares dos ingressos: {{.Evento}}`,
+		texto: `Olá, {{.Comprador}}!
+
+Sua compra de {{.Ingressos}} para {{.Evento}} foi aprovada.
+
+Para continuar, informe o nome e o CPF de quem vai usar cada ingresso:
+{{.Link}}
+
+O link vale por 24 horas e só pode ser usado uma vez.
+Se você não reconhece esta compra, ignore este e-mail.
+`,
+		html: `<p>Olá, {{.Comprador}}!</p>
+<p>Sua compra de {{.Ingressos}} para <strong>{{.Evento}}</strong> foi aprovada.</p>
+<p>Para continuar, informe o nome e o CPF de quem vai usar cada ingresso:</p>
+{{template "botao" .}}
+<p>O link vale por 24 horas e só pode ser usado uma vez.<br>
+Se você não reconhece esta compra, ignore este e-mail.</p>`,
+	},
+	Pagamento: {
+		assunto: `{{if gt .DeTotal 1}}Parcela {{.Parcela}} de {{.DeTotal}}{{else}}Pagamento dos ingressos{{end}}: {{.Evento}}`,
+		texto: `Olá, {{.Comprador}}!
+
+{{if eq .Parcela 1}}Recebemos os titulares dos seus ingressos para {{.Evento}}. {{end}}Para garantir os ingressos, {{.Instrucao}} pelo link:
+{{.Link}}
+
+O link é o mesmo até o pagamento: guarde este e-mail.
+`,
+		html: `<p>Olá, {{.Comprador}}!</p>
+<p>{{if eq .Parcela 1}}Recebemos os titulares dos seus ingressos para <strong>{{.Evento}}</strong>. {{end}}Para garantir os ingressos, {{.Instrucao}} pelo link:</p>
+{{template "botao" .}}
+<p>O link é o mesmo até o pagamento: guarde este e-mail.</p>`,
+	},
+}
+
+// moldura do HTML. Estilo inline: os leitores de e-mail ignoram <style>.
+const moldura = `{{define "botao"}}<p style="margin:24px 0"><a href="{{.Link}}" style="background:#0a5fe0;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">Abrir o link</a></p>
+<p style="font-size:13px;color:#555555">Se o botão não abrir, copie o endereço: {{.Link}}</p>{{end}}` +
+	`{{define "pagina"}}<!DOCTYPE html><html lang="pt-BR"><body style="margin:0;padding:24px;background:#f4f6fa">` +
+	`<div style="max-width:560px;margin:0 auto;background:#ffffff;padding:24px;border-radius:8px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a">` +
+	`{{template "corpo" .}}</div></body></html>{{end}}`
+
+// escrever monta assunto, texto e HTML.
+func escrever(t Tipo, d dados) (assunto, texto, html string, err error) {
+	m, ok := textos[t]
+	if !ok {
+		return "", "", "", errDesconhecido(t)
+	}
+	if assunto, err = executarTexto(m.assunto, d); err != nil {
+		return
+	}
+	assunto = strings.Join(strings.Fields(assunto), " ") // sem quebra de linha no cabeçalho
+	if texto, err = executarTexto(m.texto, d); err != nil {
+		return
+	}
+	tpl, err := htmltemplate.New("").Parse(moldura + `{{define "corpo"}}` + m.html + `{{end}}`)
+	if err != nil {
+		return
+	}
+	var b bytes.Buffer
+	err = tpl.ExecuteTemplate(&b, "pagina", d)
+	return assunto, texto, b.String(), err
+}
+
+func executarTexto(fonte string, d dados) (string, error) {
+	tpl, err := texttemplate.New("").Parse(fonte)
+	if err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	err = tpl.Execute(&b, d)
+	return b.String(), err
+}
+
+type errDesconhecido Tipo
+
+func (e errDesconhecido) Error() string { return "tipo de e-mail desconhecido: " + string(e) }

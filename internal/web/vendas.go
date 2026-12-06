@@ -37,7 +37,7 @@ func (s *Servidor) voltar(w http.ResponseWriter, r *http.Request, destino string
 	http.Redirect(w, r, destino, http.StatusSeeOther)
 }
 
-// guardarLink só mostra o link no ambiente local, enquanto não há e-mail.
+// guardarLink mostra o link também no painel, só no ambiente local.
 func (s *Servidor) guardarLink(r *http.Request, vendaID int64, link string) {
 	if !s.links {
 		return
@@ -73,7 +73,7 @@ func (s *Servidor) aprovarVenda(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.guardarLink(r, id, "/formulario/"+token)
 	}
-	s.voltar(w, r, "/aprovacoes", err, "Venda aprovada. O formulário dos titulares está liberado.")
+	s.voltar(w, r, "/aprovacoes", err, "Venda aprovada. O e-mail com o formulário dos titulares está na fila de envio.")
 }
 
 func (s *Servidor) rejeitarVenda(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +113,7 @@ func (s *Servidor) reenviarFormulario(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.guardarLink(r, id, "/formulario/"+token)
 	}
-	s.voltar(w, r, "/cobrancas", err, "Link novo gerado. O anterior deixou de valer.")
+	s.voltar(w, r, "/cobrancas", err, "Link novo gerado e na fila de envio. O anterior deixou de valer.")
 }
 
 func (s *Servidor) telaExpirar(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +153,7 @@ func (s *Servidor) novoLinkPagamento(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.guardarLink(r, id, "/pagar/"+token)
 	}
-	s.voltar(w, r, "/cobrancas", err, "Link de pagamento novo gerado. O anterior deixou de valer.")
+	s.voltar(w, r, "/cobrancas", err, "Link de pagamento novo gerado e na fila de envio. O anterior deixou de valer.")
 }
 
 func (s *Servidor) liberarEntrada(w http.ResponseWriter, r *http.Request) {

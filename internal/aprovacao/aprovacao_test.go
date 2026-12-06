@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guilo23/cobranca-api/internal/aprovacao"
+	"github.com/guilo23/cobranca-api/internal/email"
+	"github.com/guilo23/cobranca-api/internal/email/falso"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/testebanco"
 )
@@ -28,6 +30,8 @@ type ambiente struct {
 	pool   *pgxpool.Pool
 	svc    *aprovacao.Servico
 	ev     *evento.Servico
+	fila   *email.Fila
+	caixa  *falso.Enviador
 	agora  time.Time
 	vendas map[[2]any]int64 // (evento, rótulo) -> venda
 }
@@ -38,7 +42,17 @@ func montar(t *testing.T) *ambiente {
 	relogio := func() time.Time { return a.agora }
 	a.ev = evento.Novo(a.pool, relogio)
 	a.svc = aprovacao.Novo(a.pool, relogio)
+	a.caixa = &falso.Enviador{}
+	a.fila = email.NovaFila(a.pool, a.caixa, "https://ingressos.exemplo", relogio)
 	return a
+}
+
+// entregar envia os e-mails da fila: as 24h do formulário contam daqui.
+func (a *ambiente) entregar() {
+	a.t.Helper()
+	if err := a.fila.Processar(context.Background()); err != nil {
+		a.t.Fatal(err)
+	}
 }
 
 // evento publica um evento de R$ 100,00 e cria as vendas pendentes, cada uma
@@ -99,6 +113,7 @@ func (a *ambiente) aprovar(vendaID int64) string {
 	if err != nil {
 		a.t.Fatal(err)
 	}
+	a.entregar()
 	return token
 }
 
@@ -137,7 +152,11 @@ func TestAprovacaoDuplaGeraUmEfeito(t *testing.T) {
 	if got := a.status(id); got != "aguardando_titulares" {
 		t.Fatalf("status = %s", got)
 	}
-	// O link gerado é o que vale.
+	// O link gerado é o que vale, e sai um e-mail só.
+	a.entregar()
+	if n := len(a.caixa.Enviadas()); n != 1 {
+		t.Fatalf("%d e-mails; quer 1", n)
+	}
 	if _, err := a.svc.AbrirFormulario(context.Background(), tokens[0]); err != nil {
 		t.Fatal(err)
 	}

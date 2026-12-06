@@ -122,11 +122,12 @@ func (s *Servico) Vendas(ctx context.Context, f Filtro) ([]Venda, error) {
 	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Venda])
 }
 
-// Alerta é um alerta de venda, como aparece na tela de alertas.
+// Alerta é um alerta, como aparece na tela de alertas. Alertas gerais (cota
+// e autorização do Gmail) não têm venda.
 type Alerta struct {
 	ID        int64
-	VendaID   int64
-	EventoID  int64
+	VendaID   *int64
+	EventoID  *int64
 	Evento    string
 	Comprador string
 	Mensagem  string
@@ -135,8 +136,9 @@ type Alerta struct {
 
 // Alertas devolve os alertas mais recentes primeiro.
 func (s *Servico) Alertas(ctx context.Context, limite int) ([]Alerta, error) {
-	linhas, err := s.pool.Query(ctx, `SELECT a.id, a.venda_id, v.evento_id, e.nome, v.nome, a.mensagem, a.criado_em
-		FROM alertas a JOIN vendas v ON v.id = a.venda_id JOIN eventos e ON e.id = v.evento_id
+	linhas, err := s.pool.Query(ctx, `SELECT a.id, a.venda_id, v.evento_id, coalesce(e.nome, ''),
+		coalesce(v.nome, ''), a.mensagem, a.criado_em
+		FROM alertas a LEFT JOIN vendas v ON v.id = a.venda_id LEFT JOIN eventos e ON e.id = v.evento_id
 		ORDER BY a.id DESC LIMIT $1`, limite)
 	if err != nil {
 		return nil, fmt.Errorf("listar alertas: %w", err)

@@ -64,10 +64,10 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Expirar vale para venda aguardando titulares ou aguardando o 1º pagamento, com confirmação.
 - O CPF do titular fica reservado no evento desde o envio do formulário, enquanto a venda estiver ativa. Em outro evento, o mesmo CPF é aceito.
 - Formulário dos titulares com erro não consome o link.
-- Até a Fase 5 (Gmail), as 24h do link contam da geração, e `MOSTRAR_LINKS=true` (só ambiente local) mostra o link no painel e no log.
+- As 24h do link do formulário contam do envio efetivo do e-mail; antes disso o link não abre. `MOSTRAR_LINKS=true` (só ambiente local) mostra os links no painel e, sem Gmail configurado, faz os e-mails "saírem" só no log.
 - A cobrança (parcelas) é criada na Fase 4, inclusive para as vendas que já estiverem aguardando pagamento.
 - Cada cobrança guarda a regra de encargos (multa, juros, mês de 30 dias) vigente na criação; uma regra nova vale só para vendas novas. O valor de uma parcela num dia é calculado num único lugar (`internal/encargos`).
-- Fase 4 gera o link só da 1ª parcela; as demais ganham link na Fase 6. Até o Gmail, com `MOSTRAR_LINKS=true`, o link de pagamento aparece na página "Titulares recebidos" e no log; o admin pode gerar um link novo (invalida o anterior).
+- Fase 4 gera o link só da 1ª parcela; as demais ganham link na Fase 6. Com `MOSTRAR_LINKS=true`, o link de pagamento também aparece na página "Titulares recebidos" e no log; o admin pode gerar um link novo (invalida o anterior).
 - Sem `PAGBANK_TOKEN`, a página de pagamento mostra "pagamento indisponível". Sem `URL_PUBLICA`, não há webhook e só a consulta periódica confirma pagamentos (o cartão depende do webhook: a consulta do Checkout não documenta os pedidos).
 - Estorno ou `CANCELED` visto no pedido, sem registro do admin, bloqueia a entrada e alerta; "Liberar entrada" no painel desfaz o bloqueio.
 - Pedido Pix: `customer.tax_id` é obrigatório; vai o CPF do comprador.
@@ -88,9 +88,14 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Webhooks idempotentes e com origem verificada (assinatura `x-payload-signature`).
 
 ## E-mail
-- Fila com prioridade: links de parcela, formulários, ingressos, reenvios; ordem de chegada dentro de cada grupo.
-- Limite do Gmail (cerca de 500/dia) ou 429: pausa até a hora indicada e alerta. Falha de autorização também alerta.
-- Resultado desconhecido é reenviado com o mesmo link e o mesmo QR (ADR 0005).
+- Envio pela Gmail API (escopo gmail.send) com a conta dedicada; o refresh token é gerado pelo comando `autorizar-gmail`. HTML com versão em texto; remetente com o nome de `GMAIL_NOME_REMETENTE`.
+- Fila com prioridade: links de parcela, formulários, ingressos, reenvios; ordem de chegada dentro de cada grupo. Reenvio é o que o admin pede ("Reenviar link", "Novo link de pagamento").
+- O e-mail é enfileirado na mesma transação que gera o link. Link novo (reenvio) cancela o e-mail anterior ainda na fila; venda expirada tira os seus da fila.
+- O e-mail guarda o token só até o envio (ou até falhar ou ser cancelado), para o reenvio levar o mesmo link (ADR 0010).
+- Limite do Gmail (cerca de 500/dia) ou 429: pausa a fila até a hora indicada (sem hora, 1 hora), mantém o e-mail na fila e alerta.
+- Falha de autorização: pausa a fila, alerta e tenta de novo sozinha a cada hora. O alerta não se repete enquanto o motivo for o mesmo; um envio certo encerra a pausa.
+- Endereço recusado pelo Gmail: o e-mail falha e alerta na venda. Falha temporária: tenta de novo em 1, 2, 4… minutos (até 1 hora); na 10ª falha seguida, desiste e alerta.
+- Resultado desconhecido é reenviado com o mesmo link e o mesmo QR (ADR 0005). Envio interrompido (processo caiu) volta para a fila depois de 5 minutos.
 - As 24h do link do formulário contam do envio efetivo.
 - Parcela cujo e-mail não saiu até o vencimento gera alerta.
 
@@ -111,7 +116,7 @@ Comprador: formulário de compra, formulário dos titulares, página do link de 
 Visual: menu lateral escuro, azul de destaque (#0a5fe0), fundo claro, cartões brancos.
 
 ## Tabelas
-usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, envios, links_de_compra, alertas
+usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, emails, fila_de_email, links_de_compra, alertas
 
 ## Pendências externas
 - [ ] Conta PagBank, chave Pix e token de sandbox
@@ -131,7 +136,7 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 3. Aprovação e formulário. Testes: aprovação dupla gera um efeito; aprovação concorrente com a sincronização não perde a venda; token expirado ou usado recusado; venda não expira sozinha; CPF de titular repetido (inclusive em formulários simultâneos) recusado.
 - [x] 4. PagBank e webhooks. Testes: soma das parcelas = total; timeout pode deixar pedido órfão no PagBank, mas não duplica a parcela; mesmo QR reaproveitado no dia; webhook repetido ou fora de ordem; webhook perdido recuperado pela consulta; QR vencido pago não quita e gera alerta; chargeback bloqueia.
 - [x] 2b. Formulário de compra (remove a planilha). Telas: links de compra, lista de vendas (com CSV) e alertas. Testes: envios simultâneos do mesmo CPF não passam do limite; capacidade com concorrência; CPF com compras anteriores recusado com o restante correto e limite exato aceito; vendas rejeitadas, expiradas ou canceladas liberam o limite; link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período recusado; reenvio do mesmo formulário não duplica a venda; limite de envios por IP.
-- [ ] 5. Gmail com fila. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
+- [x] 5. Gmail com fila. Tela: situação da fila em Alertas. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
 - [ ] 6. Parcelas, atraso e cancelamento. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
 - [ ] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.

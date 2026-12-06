@@ -22,6 +22,7 @@ de negócio (pergunte) e só marque a fase com os testes passando.
 - `make gerar`: regenera os `*_templ.go` depois de editar um `.templ`
 - `docker compose up -d --build`: aplicação e banco em contêiner
 - `docker compose run --rm app criar-usuario -email X -nome Y`
+- `docker compose run --rm app autorizar-gmail`: gera o `GMAIL_REFRESH_TOKEN`
 
 ## Convenções
 
@@ -35,9 +36,11 @@ de negócio (pergunte) e só marque a fase com os testes passando.
   permite script nem estilo inline. HTMX ainda não foi incluído.
 - Os `*_templ.go` gerados vão para o git.
 - Testes junto com o código, contra Postgres real (`internal/testebanco`).
-  APIs externas ficam atrás de interfaces com falsos (ex.: `pagbank.Cliente`).
+  APIs externas ficam atrás de interfaces com falsos (ex.: `pagbank.Cliente`, `email.Enviador`).
 - Quem decide por vaga trava a linha do evento antes (`evento.Bloquear`), e só
   depois o link ou a venda; mantenha essa ordem.
+- Todo link para o comprador sai por e-mail: enfileire (`email.Enfileirar`) na
+  mesma transação que gera o token, depois de travar a venda.
 - O formulário de compra é público: valide tudo no servidor e não revele dados
   de outras vendas nas mensagens.
 - Segredos só em variáveis de ambiente; toda variável nova entra no `.env.example`.

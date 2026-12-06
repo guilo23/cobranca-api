@@ -18,7 +18,7 @@ func TestFluxoDePagamentoPix(t *testing.T) {
 	pb := falso.Novo()
 	a, venda := montarVenda(t, Opcoes{MostrarLinks: true, PagBank: pb})
 	a.entrar(t)
-	formulario := linkDoFormulario.FindStringSubmatch(a.postar(t, venda+"/aprovar", nil))[1]
+	formulario := a.aprovar(t, venda)
 
 	comprador := ambiente{url: a.url, cliente: &http.Client{CheckRedirect: a.cliente.CheckRedirect}}
 	_, corpo := comprador.pedir(t, "POST", formulario, url.Values{"nome": {"Ana", "Bruno"}, "cpf": {"52998224725", "11144477735"}})
@@ -88,7 +88,7 @@ func TestFluxoDePagamentoPix(t *testing.T) {
 func TestPagamentoIndisponivelSemPagBank(t *testing.T) {
 	a, venda := montarVenda(t, Opcoes{MostrarLinks: true})
 	a.entrar(t)
-	formulario := linkDoFormulario.FindStringSubmatch(a.postar(t, venda+"/aprovar", nil))[1]
+	formulario := a.aprovar(t, venda)
 	_, corpo := a.pedir(t, "POST", formulario, url.Values{"nome": {"Ana", "Bruno"}, "cpf": {"52998224725", "11144477735"}})
 	link := linkDePagamento.FindStringSubmatch(corpo)[1]
 	if resp, corpo := a.pedir(t, "GET", link, nil); resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(corpo, "indisponível") {
@@ -108,7 +108,7 @@ func TestCartaoRedirecionaParaOCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.entrar(t)
-	formulario := linkDoFormulario.FindStringSubmatch(a.postar(t, venda+"/aprovar", nil))[1]
+	formulario := a.aprovar(t, venda)
 	_, corpo := a.pedir(t, "POST", formulario, url.Values{"nome": {"Ana", "Bruno"}, "cpf": {"52998224725", "11144477735"}})
 	link := linkDePagamento.FindStringSubmatch(corpo)[1]
 	resp, _ := a.pedir(t, "GET", link, nil)

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/encargos"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/pagbank"
@@ -59,8 +60,8 @@ func Dividir(total int64, n int) []int64 {
 	return valores
 }
 
-// Criar monta a cobrança da venda, com a regra de encargos vigente, e devolve
-// o token do link da 1ª parcela. Roda na transação de quem chama, que já
+// Criar monta a cobrança da venda, com a regra de encargos vigente, enfileira
+// o e-mail com o link da 1ª parcela e devolve o token. Roda na transação de quem chama, que já
 // travou a venda.
 func Criar(ctx context.Context, tx pgx.Tx, vendaID int64) (token string, err error) {
 	var metodo string
@@ -91,7 +92,9 @@ func Criar(ctx context.Context, tx pgx.Tx, vendaID int64) (token string, err err
 			return "", err
 		}
 	}
-	return token, nil
+	err = email.Enfileirar(ctx, tx, email.Pedido{VendaID: vendaID, Tipo: email.Pagamento, Parcela: 1,
+		Prioridade: email.PrioridadeParcela, Token: token})
+	return token, err
 }
 
 // travarVenda trava o evento e a venda, nessa ordem.
@@ -115,7 +118,8 @@ func travarVenda(ctx context.Context, tx pgx.Tx, vendaID int64) (venda.Status, *
 }
 
 // NovoLink gera outro token para a 1ª parcela ainda não quitada; o anterior
-// deixa de valer.
+// deixa de valer. O e-mail sai como reenvio; um anterior ainda na fila é
+// cancelado.
 func (s *Servico) NovoLink(ctx context.Context, vendaID int64) (token string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		st, _, err := travarVenda(ctx, tx, vendaID)
@@ -129,10 +133,14 @@ func (s *Servico) NovoLink(ctx context.Context, vendaID int64) (token string, er
 		tag, err := tx.Exec(ctx, `UPDATE parcelas p SET link_token_hash = $2 FROM cobrancas c
 			WHERE c.id = p.cobranca_id AND c.venda_id = $1 AND p.numero = 1 AND p.quitada_em IS NULL`,
 			vendaID, hash(token))
-		if err == nil && tag.RowsAffected() == 0 {
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
 			return venda.Recusa("A 1ª parcela já está quitada.")
 		}
-		return err
+		return email.Enfileirar(ctx, tx, email.Pedido{VendaID: vendaID, Tipo: email.Pagamento, Parcela: 1,
+			Prioridade: email.PrioridadeReenvio, Token: token})
 	})
 	return token, err
 }

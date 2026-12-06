@@ -12,6 +12,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/cpf"
+	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/venda"
 )
@@ -60,7 +61,7 @@ func (s *Servico) AbrirFormulario(ctx context.Context, token string) (Formulario
 
 // EnviarTitulares grava os titulares, consome o token, cria a cobrança e
 // deixa a venda aguardando pagamento. Devolve o token do link de pagamento
-// da 1ª parcela. Com Erros, nada muda e o link do formulário continua valendo.
+// da 1ª parcela, cujo e-mail já fica na fila. Com Erros, nada muda e o link do formulário continua valendo.
 func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares []Titular) (linkPagamento string, err error) {
 	h := hash(token)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -121,6 +122,10 @@ func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares [
 		_, err = tx.Exec(ctx, `UPDATE vendas SET status = 'aguardando_pagamento', formulario_token_hash = NULL,
 			formulario_valido_ate = NULL, atualizado_em = now() WHERE id = $1`, vendaID)
 		if err != nil {
+			return err
+		}
+		// O e-mail do formulário, se ainda estiver na fila, não serve mais.
+		if err := email.Cancelar(ctx, tx, vendaID); err != nil {
 			return err
 		}
 		linkPagamento, err = cobranca.Criar(ctx, tx, vendaID)

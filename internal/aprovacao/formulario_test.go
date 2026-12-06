@@ -116,6 +116,7 @@ func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.entregar()
 	invalido(t, a.enviar(ctx, token, titulares("Bia", cpfB)))
 	if err := a.enviar(ctx, novo, titulares("Bia", cpfB)); err != nil {
 		t.Fatal(err)
