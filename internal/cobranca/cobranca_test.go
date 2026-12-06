@@ -206,12 +206,49 @@ func TestMesmoQRReaproveitadoNoDia(t *testing.T) {
 	}
 }
 
+// Com o pool menor que o número de acessos, quem tem a trava da parcela não
+// pode depender de outra conexão (no CI, com 2 CPUs, o pool tem 4 conexões).
+func TestAcessosSimultaneosComPoolPequeno(t *testing.T) {
+	a := montar(t)
+	_, token := a.venda("pix", 1, 1)
+	cfg, err := pgxpool.ParseConfig(a.pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 2
+	pequeno, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pequeno.Close)
+	svc := cobranca.Novo(pequeno, a.pb, a.relogio, "https://cobranca.exemplo")
+
+	ctx, cancelar := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelar()
+	var wg sync.WaitGroup
+	erros := make([]error, 6)
+	for i := range erros {
+		wg.Go(func() { _, erros[i] = svc.Pagar(ctx, token) })
+	}
+	wg.Wait()
+	if err := errors.Join(erros...); err != nil {
+		t.Fatalf("acessos simultâneos travaram: %v", err)
+	}
+	if a.pb.PedidosPix != 1 {
+		t.Fatalf("pedidos = %d", a.pb.PedidosPix)
+	}
+}
+
 func TestTimeoutDeixaOrfaoMasNaoDuplicaAParcela(t *testing.T) {
 	a := montar(t)
 	id, token := a.venda("pix", 1, 1)
 	a.pb.PerderResposta = true
 	if _, err := a.svc.Pagar(context.Background(), token); !errors.Is(err, pagbank.ErrSemResposta) {
 		t.Fatalf("erro = %v", err)
+	}
+	// A tentativa fica gravada, com a falha, mesmo com o erro.
+	if got := a.texto("SELECT count(*) || ':' || count(falha) FROM pedidos_pagbank"); got != "1:1" {
+		t.Fatalf("tentativas:falhas = %s", got)
 	}
 	a.pagar(token)
 	pedidos := a.pb.Pedidos()

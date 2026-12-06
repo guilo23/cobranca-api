@@ -54,27 +54,47 @@ type dadosDaParcela struct {
 
 // Pagar devolve o QR do dia ou o Checkout válido da parcela do token,
 // criando um no PagBank só se ainda não houver.
-func (s *Servico) Pagar(ctx context.Context, token string) (d Destino, err error) {
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		p, err := lerParcela(ctx, tx, hash(token))
-		if err != nil {
-			return err
-		}
-		d = Destino{Evento: p.evento, Numero: p.numero, Total: p.total, Quitada: p.quitada}
-		if p.quitada {
-			return nil
-		}
-		agora := s.agora()
-		d.ValorCentavos = encargos.ValorDoDia(p.parcela, p.regra, agora)
-		if achou, err := reaproveitar(ctx, tx, p, agora, &d); achou || err != nil {
-			return err
-		}
-		if s.pb == nil {
-			return ErrIndisponivel
-		}
-		return s.criarNoPagBank(ctx, tx, p, token, agora, &d)
-	})
-	return d, err
+//
+// Tudo corre numa transação só, que trava a parcela: quem espera a trava já
+// tem uma conexão, então quem a tem não pode pedir outra ao pool.
+func (s *Servico) Pagar(ctx context.Context, token string) (Destino, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Destino{}, err
+	}
+	// Depois da chamada ao PagBank, gravar não depende de o comprador esperar.
+	semCancelar := context.WithoutCancel(ctx)
+	defer tx.Rollback(semCancelar)
+
+	p, err := lerParcela(ctx, tx, hash(token))
+	if err != nil {
+		return Destino{}, err
+	}
+	d := Destino{Evento: p.evento, Numero: p.numero, Total: p.total, Quitada: p.quitada}
+	if p.quitada {
+		return d, tx.Commit(ctx)
+	}
+	agora := s.agora()
+	d.ValorCentavos = encargos.ValorDoDia(p.parcela, p.regra, agora)
+	if achou, err := reaproveitar(ctx, tx, p, agora, &d); err != nil {
+		return Destino{}, err
+	} else if achou {
+		return d, tx.Commit(ctx)
+	}
+	if s.pb == nil {
+		return Destino{}, ErrIndisponivel
+	}
+	errPB, err := s.criarNoPagBank(ctx, tx, p, token, agora, &d)
+	if err != nil {
+		return Destino{}, err
+	}
+	if err := tx.Commit(semCancelar); err != nil {
+		return Destino{}, err
+	}
+	if errPB != nil {
+		return Destino{}, errPB
+	}
+	return d, nil
 }
 
 // lerParcela trava a venda (compartilhada, só para não ser encerrada no meio)
@@ -143,29 +163,30 @@ func (s *Servico) urlWebhook() string {
 	return s.url + "/api/pagbank"
 }
 
-// criarNoPagBank grava a tentativa fora da transação, antes de chamar a API:
-// se o PagBank criar o pedido e a resposta se perder, o webhook ainda o
-// reconhece pelo reference_id. A parcela não é duplicada; no máximo fica um
-// pedido órfão no PagBank.
-func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcela, token string, agora time.Time, d *Destino) error {
+// criarNoPagBank grava a tentativa, chama a API e grava o resultado, tudo na
+// transação de Pagar. Se o PagBank falhar (inclusive sem resposta, quando o
+// pedido pode ter sido criado), a falha é gravada e devolvida em errPB, e
+// Pagar faz o commit mesmo assim: o webhook ainda reconhece o pedido pelo
+// reference_id. A parcela não é duplicada; no máximo fica um pedido órfão no
+// PagBank. Se o processo morrer antes do commit, a tentativa se perde, mas o
+// comprador também não viu o QR nem o Checkout dela. err é erro do banco.
+func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcela, token string, agora time.Time, d *Destino) (errPB, err error) {
 	tipo, validade := "pix", fimDoDia(agora)
 	if p.metodo == "cartao" {
 		tipo, validade = "checkout", agora.Add(validadeCheckout)
 	}
 	ref := fmt.Sprintf("parcela-%d-%s", p.parcelaID, strings.ToLower(rand.Text()[:10]))
 	var pedidoID int64
-	if err := s.pool.QueryRow(ctx, `INSERT INTO pedidos_pagbank (parcela_id, tipo, reference_id, valor_centavos, valido_ate)
+	if err := tx.QueryRow(ctx, `INSERT INTO pedidos_pagbank (parcela_id, tipo, reference_id, valor_centavos, valido_ate)
 		VALUES ($1, $2, $3, $4, $5) RETURNING id`, p.parcelaID, tipo, ref, d.ValorCentavos, validade).Scan(&pedidoID); err != nil {
-		return err
+		return nil, err
 	}
 	descricao := fmt.Sprintf("Ingressos %s - parcela %d de %d", p.evento, p.numero, p.total)
-	falhou := func(err error) error {
-		slog.Warn("criar no PagBank", "pedido", pedidoID, "erro", err)
-		if _, e := s.pool.Exec(context.WithoutCancel(ctx),
-			"UPDATE pedidos_pagbank SET falha = $2 WHERE id = $1", pedidoID, err.Error()); e != nil {
-			slog.Error("registrar falha do PagBank", "pedido", pedidoID, "erro", e)
-		}
-		return err
+	semCancelar := context.WithoutCancel(ctx)
+	falhou := func(errPB error) (error, error) {
+		slog.Warn("criar no PagBank", "pedido", pedidoID, "erro", errPB)
+		_, err := tx.Exec(semCancelar, "UPDATE pedidos_pagbank SET falha = $2 WHERE id = $1", pedidoID, errPB.Error())
+		return errPB, err
 	}
 	if tipo == "pix" {
 		ped, err := s.pb.CriarPedidoPix(ctx, pagbank.NovoPix{ReferenceID: ref, Descricao: descricao,
@@ -174,9 +195,9 @@ func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcel
 			return falhou(err)
 		}
 		d.QRTexto, d.ValidoAte = ped.QRTexto, validade
-		_, err = tx.Exec(ctx, "UPDATE pedidos_pagbank SET pagbank_id = $2, qr_texto = $3 WHERE id = $1",
+		_, err = tx.Exec(semCancelar, "UPDATE pedidos_pagbank SET pagbank_id = $2, qr_texto = $3 WHERE id = $1",
 			pedidoID, ped.ID, ped.QRTexto)
-		return err
+		return nil, err
 	}
 	retorno := ""
 	if s.url != "" {
@@ -189,9 +210,9 @@ func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcel
 		return falhou(err)
 	}
 	d.URLCheckout, d.ValidoAte = ch.LinkPagamento, validade
-	_, err = tx.Exec(ctx, "UPDATE pedidos_pagbank SET pagbank_id = $2, link_checkout = $3 WHERE id = $1",
+	_, err = tx.Exec(semCancelar, "UPDATE pedidos_pagbank SET pagbank_id = $2, link_checkout = $3 WHERE id = $1",
 		pedidoID, ch.ID, ch.LinkPagamento)
-	return err
+	return nil, err
 }
 
 // QRTexto devolve o copia e cola válido do link, sem criar nada; serve à
