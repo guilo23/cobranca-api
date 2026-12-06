@@ -1,0 +1,47 @@
+name: Testes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Formatação (gofmt)
+        run: |
+          fora=$(gofmt -l .)
+          if [ -n "$fora" ]; then
+            echo "Arquivos fora do gofmt:"
+            echo "$fora"
+            exit 1
+          fi
+
+      - name: Templates gerados em dia (make gerar)
+        run: |
+          make gerar
+          git diff --exit-code -- '*_templ.go' || {
+            echo "Rode 'make gerar' e faça commit dos *_templ.go."
+            exit 1
+          }
+
+      # go vet, go test e go test -race. O testcontainers usa o Docker do runner
+      # para subir o PostgreSQL.
+      - name: Testes (make test)
+        run: make test
