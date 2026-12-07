@@ -57,7 +57,7 @@ Cada fração do valor total da venda, com vencimento próprio.
 _Avoid_: Mensalidade, boleto
 
 **Vencimento**:
-Último dia para pagar uma parcela sem multa e juros. A partir da 2ª parcela, é o dia escolhido pelo comprador; a 1ª parcela (ou o pagamento à vista) não tem vencimento.
+Último dia para pagar uma parcela sem multa e juros. A partir da 2ª parcela, cai no dia de pagamento escolhido pelo comprador, contado do 1º pagamento (ADR 0006 e 0011); a 1ª parcela (ou o pagamento à vista) não tem vencimento.
 _Avoid_: Data da cobrança, data do envio
 
 **Parcela em atraso**:
@@ -65,8 +65,12 @@ Parcela não quitada a partir do dia seguinte ao vencimento. Bloqueia a entrada 
 _Avoid_: Parcela vencida (inclui o próprio dia do vencimento em algumas leituras)
 
 **Inadimplência**:
-Situação da venda com pelo menos uma parcela em atraso; termina só quando nenhuma estiver. O prazo de 3 meses para cancelamento conta da parcela em atraso mais antiga ainda aberta.
+Situação da venda com pelo menos uma parcela em atraso; termina só quando nenhuma estiver. Passados 90 dias de atraso da parcela em atraso mais antiga ainda aberta, a venda é cancelada sozinha.
 _Avoid_: Calote, atraso (para a venda)
+
+**Dia de pagamento**:
+Dia do mês escolhido pelo comprador no Pix parcelado, de 5 a 31 (1 a 4 só por um link de compra que os permite). Não muda depois da compra.
+_Avoid_: Data de vencimento (que é a data de cada parcela)
 
 **Pagamento**:
 Dinheiro recebido pelo PagBank. Um pagamento nem sempre quita uma parcela.

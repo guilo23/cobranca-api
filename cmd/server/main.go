@@ -74,11 +74,16 @@ func executar(args []string) error {
 	agendadores, pararAgendadores := context.WithCancel(ctx)
 	// Roda antes de pool.Close: espera as execuções em andamento pararem.
 	defer func() { pararAgendadores(); wg.Wait() }()
+	var cliente pagbank.Cliente
 	if cfg.PagBankToken != "" {
-		cliente := pagbank.NovoHTTP(cfg.PagBankURL, cfg.PagBankToken)
+		cliente = pagbank.NovoHTTP(cfg.PagBankURL, cfg.PagBankToken)
 		opcoes.PagBank = cliente
-		consulta := cobranca.Novo(pool, cliente, time.Now, cfg.URLPublica)
-		wg.Go(func() { consulta.Agendar(agendadores, 5*time.Minute) })
+	}
+	cobrancas := cobranca.Novo(pool, cliente, time.Now, cfg.URLPublica)
+	// Calendário, inadimplência, links das parcelas e cancelamento por atraso.
+	wg.Go(func() { cobrancas.AgendarParcelas(agendadores, time.Hour) })
+	if cliente != nil {
+		wg.Go(func() { cobrancas.Agendar(agendadores, 5*time.Minute) })
 		if cfg.URLPublica == "" {
 			slog.Warn("sem URL_PUBLICA: sem webhook; Pix só pela consulta periódica, cartão sem confirmação")
 		}

@@ -65,7 +65,7 @@ func (a *ambiente) evento(capacidade, limite int) int64 {
 
 func (a *ambiente) link(eventoID int64) string {
 	a.t.Helper()
-	l, err := a.svc.GerarLink(context.Background(), eventoID, "contato")
+	l, err := a.svc.GerarLink(context.Background(), eventoID, "contato", false)
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -145,6 +145,7 @@ func TestFormasDePagamento(t *testing.T) {
 		{"cartão ignora parcelas", compra.Cartao, "5", "10", "", nil, nil},
 		{"pix à vista ignora parcelas", compra.PixAVista, "5", "10", "", ptr(1), nil},
 		{"pix parcelado", compra.PixParcelado, "12", "31", "", ptr(12), ptr(31)},
+		{"dia 4", compra.PixParcelado, "2", "4", "dia_pagamento", nil, nil},
 		{"parcelado com 1", compra.PixParcelado, "1", "10", "parcelas", nil, nil},
 		{"parcelado com 13", compra.PixParcelado, "13", "10", "parcelas", nil, nil},
 		{"parcelado sem dia", compra.PixParcelado, "2", "", "dia_pagamento", nil, nil},
@@ -400,7 +401,7 @@ func TestLinksRecusados(t *testing.T) {
 			return tk
 		}},
 		{"revogado", func(a *ambiente, ev int64) string {
-			l, err := a.svc.GerarLink(ctx, ev, "")
+			l, err := a.svc.GerarLink(ctx, ev, "", false)
 			if err != nil {
 				a.t.Fatal(err)
 			}
@@ -454,11 +455,11 @@ func TestGerarERevogarLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.svc.GerarLink(ctx, rascunho, ""); !errors.As(err, new(compra.Recusa)) {
+	if _, err := a.svc.GerarLink(ctx, rascunho, "", false); !errors.As(err, new(compra.Recusa)) {
 		t.Fatalf("link de rascunho: %v", err)
 	}
 	ev := a.evento(100, 10)
-	l, err := a.svc.GerarLink(ctx, ev, "  João   do 3º B ")
+	l, err := a.svc.GerarLink(ctx, ev, "  João   do 3º B ", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +480,47 @@ func TestGerarERevogarLink(t *testing.T) {
 	}
 	// Depois do fim das vendas, não gera.
 	a.avancar(200 * 24 * time.Hour)
-	if _, err := a.svc.GerarLink(ctx, ev, ""); !errors.As(err, new(compra.Recusa)) {
+	if _, err := a.svc.GerarLink(ctx, ev, "", false); !errors.As(err, new(compra.Recusa)) {
 		t.Fatalf("link depois das vendas: %v", err)
+	}
+}
+
+// Os dias 1 a 4 só pelo link que os permite (ADR 0011).
+func TestDiaMinimoDePagamento(t *testing.T) {
+	a := montar(t)
+	ev := a.evento(100, 10)
+	ctx := context.Background()
+	parcelado := func(cpf, dia string) compra.Formulario {
+		f := pedido(cpf, 1)
+		f.Forma, f.Parcelas, f.DiaPagamento = compra.PixParcelado, "3", dia
+		return f
+	}
+
+	comum := a.link(ev)
+	if ab, err := a.svc.Abrir(ctx, comum); err != nil || ab.DiaMinimo != 5 {
+		t.Fatalf("abrir = %+v, %v", ab, err)
+	}
+	_, err := a.svc.Comprar(ctx, comum, parcelado(cpfs[0], "4"))
+	if e, ok := errors.AsType[compra.Erros](err); !ok || e["dia_pagamento"] != "Escolha um dia de 5 a 31." {
+		t.Fatalf("dia 4 no link comum: %v %v", err, e)
+	}
+	if _, err := a.svc.Comprar(ctx, comum, parcelado(cpfs[0], "5")); err != nil {
+		t.Fatalf("dia 5 no link comum: %v", err)
+	}
+
+	l, err := a.svc.GerarLink(ctx, ev, "combinado", true)
+	if err != nil || !l.PermiteDiasIniciais {
+		t.Fatalf("link = %+v, %v", l, err)
+	}
+	if ab, err := a.svc.Abrir(ctx, l.Token); err != nil || ab.DiaMinimo != 1 {
+		t.Fatalf("abrir = %+v, %v", ab, err)
+	}
+	id, err := a.svc.Comprar(ctx, l.Token, parcelado(cpfs[1], "1"))
+	if err != nil {
+		t.Fatalf("dia 1 no link que permite: %v", err)
+	}
+	var dia int
+	if err := a.pool.QueryRow(ctx, "SELECT dia_pagamento FROM vendas WHERE id = $1", id).Scan(&dia); err != nil || dia != 1 {
+		t.Fatalf("dia = %d, %v", dia, err)
 	}
 }

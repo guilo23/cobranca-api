@@ -149,6 +149,29 @@ templ paginaExpirar(v aprovacao.Resumo) {
 	}
 }
 
+templ paginaCancelar(v aprovacao.Resumo) {
+	@painel("Cancelar venda") {
+		<section class="cartao">
+			@resumoDaVenda(v)
+			<p>
+				A venda será cancelada: as vagas e os CPFs dos titulares são liberados, os links do formulário e de
+				pagamento deixam de valer e os e-mails ainda na fila não saem. O comprador recebe um e-mail avisando
+				o cancelamento, sem o motivo. Pagamentos já feitos não são devolvidos pelo sistema. Não há como desfazer.
+			</p>
+			<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/cancelar")) }>
+				<label>
+					Motivo (fica registrado na venda)
+					<textarea name="motivo" required maxlength="500" rows="3"></textarea>
+				</label>
+				<div class="acoes">
+					<button class="perigo" type="submit">Confirmar cancelamento</button>
+					<a href="/vendas">Voltar</a>
+				</div>
+			</form>
+		</section>
+	}
+}
+
 templ publica(titulo string) {
 	@base(titulo) {
 		<main class="publico">

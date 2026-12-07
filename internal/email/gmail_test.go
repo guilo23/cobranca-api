@@ -299,3 +299,35 @@ func TestTextosEscapamOHTML(t *testing.T) {
 		t.Fatalf("html sem escape: %s", html)
 	}
 }
+
+func TestTextosDaParcelaEDoCancelamento(t *testing.T) {
+	venc := time.Date(2030, 3, 10, 0, 0, 0, 0, time.UTC)
+	assunto, texto, html, err := escrever(Pagamento, dados{Comprador: "Ana", Evento: "Festa", Quantidade: 2,
+		Link: "https://x/pagar/B", Metodo: "pix", Parcela: 2, DeTotal: 3, ValorCentavos: 3333, Vencimento: &venc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assunto != "Parcela 2 de 3: Festa" ||
+		!strings.Contains(texto, "A 2ª parcela (de 3) dos seus ingressos para Festa, de R$ 33,33, vence em 10/03/2030. Pague por Pix pelo link:\nhttps://x/pagar/B") ||
+		!strings.Contains(texto, "Depois do vencimento, entram multa e juros") || !strings.Contains(html, "10/03/2030") {
+		t.Fatalf("parcela: %q\n%s", assunto, texto)
+	}
+	// Link gerado depois do vencimento: o texto não diz "vence" numa data passada.
+	_, texto, _, err = escrever(Pagamento, dados{Comprador: "Ana", Evento: "Festa", Quantidade: 2,
+		Link: "https://x/pagar/C", Metodo: "pix", Parcela: 2, DeTotal: 3, ValorCentavos: 3333, Vencimento: &venc, Vencida: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(texto, "de R$ 33,33, venceu em 10/03/2030. O valor com multa e juros aparece na página do link. Pague por Pix pelo link:") ||
+		strings.Contains(texto, "vence em") || strings.Contains(texto, "Depois do vencimento") {
+		t.Fatalf("vencida: %s", texto)
+	}
+	assunto, texto, html, err = escrever(Cancelamento, dados{Comprador: "Ana", Evento: "Festa", Quantidade: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assunto != "Compra cancelada: Festa" || !strings.Contains(texto, "Sua compra de 2 ingressos para Festa foi cancelada.") ||
+		strings.Contains(texto, "http") || !strings.Contains(html, "foi cancelada") {
+		t.Fatalf("cancelamento: %q\n%s", assunto, texto)
+	}
+}

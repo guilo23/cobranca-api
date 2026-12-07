@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guilo23/cobranca-api/internal/encargos"
 	"github.com/guilo23/cobranca-api/internal/evento"
 )
 
@@ -109,7 +110,7 @@ func (f *Fila) pegar(ctx context.Context) (pego, bool, error) {
 		WHERE id = (SELECT id FROM emails
 			WHERE (status = 'pendente' AND proxima_em <= $1) OR (status = 'enviando' AND enviando_desde < $2)
 			ORDER BY prioridade, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, venda_id, tipo, parcela, para, token, tentativas`,
+		RETURNING id, venda_id, tipo, parcela, para, coalesce(token, ''), tentativas`,
 		agora, agora.Add(-envioPerdido)).Scan(&e.id, &e.vendaID, &e.tipo, &e.parcela, &e.para, &e.token, &e.tentativas)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pego{}, false, nil
@@ -131,11 +132,12 @@ func (f *Fila) montar(ctx context.Context, e pego) (Mensagem, error) {
 	case Pagamento:
 		d.Link = f.base + "/pagar/" + e.token
 		d.Parcela = *e.parcela
-		if err := f.pool.QueryRow(ctx, `SELECT p.valor_centavos FROM parcelas p
+		if err := f.pool.QueryRow(ctx, `SELECT p.valor_centavos, p.vencimento FROM parcelas p
 			JOIN cobrancas c ON c.id = p.cobranca_id WHERE c.venda_id = $1 AND p.numero = $2`,
-			e.vendaID, d.Parcela).Scan(&d.ValorCentavos); err != nil {
+			e.vendaID, d.Parcela).Scan(&d.ValorCentavos, &d.Vencimento); err != nil {
 			return Mensagem{}, err
 		}
+		d.Vencida = d.Vencimento != nil && encargos.Data(f.agora()).After(*d.Vencimento)
 	}
 	assunto, texto, html, err := escrever(e.tipo, d)
 	return Mensagem{Para: e.para, NomePara: d.Comprador, Assunto: assunto, Texto: texto, HTML: html}, err

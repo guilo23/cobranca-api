@@ -112,11 +112,11 @@ templ paginaCompra(t telaDeCompra) {
 						Dia de pagamento das parcelas
 						<select name="dia_pagamento">
 							<option value="">Escolha</option>
-							for d := 1; d <= 31; d++ {
+							for d := t.DiaMinimo; d <= 31; d++ {
 								<option value={ strconv.Itoa(d) } selected?={ t.Form.DiaPagamento == strconv.Itoa(d) }>{ strconv.Itoa(d) }</option>
 							}
 						</select>
-						<small>A 1ª parcela é paga logo após o envio dos titulares; as demais vencem nesse dia, a partir do mês seguinte. Nos dias 29 a 31, em meses mais curtos, vale o último dia do mês.</small>
+						<small>A 1ª parcela é paga logo após o envio dos titulares; as demais vencem nesse dia, a partir do mês seguinte ao do 1º pagamento (ou do outro, se a 2ª ficasse a menos de 15 dias dele). Nos dias 29 a 31, em meses mais curtos, vale o último dia do mês.</small>
 						@erroDaCompra("dia_pagamento", t.Erros)
 					</label>
 				</div>
@@ -173,6 +173,7 @@ templ quadroLinks(e evento.Evento, t telaLinks) {
 		if e.Status == evento.Publicado {
 			<form class="linha" method="post" action={ templ.SafeURL(caminho(e.ID, "/links")) }>
 				<input type="text" name="apelido" maxlength="200" placeholder="Apelido (ex.: nome do contato)" aria-label="Apelido do link"/>
+				<label><input type="checkbox" name="dias_iniciais" value="sim"/> Permitir dias de pagamento 1 a 4</label>
 				<button type="submit">Gerar link de compra</button>
 			</form>
 			<p><small>Cada link vale por { strconv.Itoa(int(compra.Validade.Hours())) } horas e gera uma única venda.</small></p>
@@ -187,7 +188,13 @@ templ quadroLinks(e evento.Evento, t telaLinks) {
 				<tbody>
 					for _, l := range t.Links {
 						<tr>
-							<td>{ l.Apelido }</td>
+							<td>
+								{ l.Apelido }
+								if l.PermiteDiasIniciais {
+									<br/>
+									<small>permite dias 1 a 4</small>
+								}
+							</td>
 							<td>
 								<span class={ "selo", l.Situacao(t.Agora) }>{ l.Situacao(t.Agora) }</span>
 								if l.VendaID != nil {
@@ -223,8 +230,9 @@ templ quadroLinks(e evento.Evento, t telaLinks) {
 
 func formaFiltro(f visao.Filtro, valor string) bool { return f.Forma == valor }
 
-templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda, consulta string) {
+templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda, consulta string, rc recados) {
 	@painel("Vendas") {
+		@mostrarRecados(rc)
 		<form class="cartao filtros" method="get" action="/vendas">
 			<label>
 				Evento
@@ -275,7 +283,7 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 				</p>
 				<table>
 					<thead>
-						<tr><th>#</th><th>Comprador</th><th>Evento</th><th>Qtd.</th><th>Total</th><th>Forma</th><th>Status</th><th>Pago</th><th>Em aberto</th><th>Criada</th></tr>
+						<tr><th>#</th><th>Comprador</th><th>Evento</th><th>Qtd.</th><th>Total</th><th>Forma</th><th>Status</th><th>Pago</th><th>Em aberto</th><th>Criada</th><th></th></tr>
 					</thead>
 					<tbody>
 						for _, v := range vendas {
@@ -294,6 +302,11 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 								<td>{ dinheiro.Reais(v.PagoCentavos) }</td>
 								<td>{ dinheiro.Reais(v.EmAbertoCentavos) }</td>
 								<td>{ quando(v.CriadoEm) }</td>
+								<td>
+									if v.Status.Ativa() {
+										<a class="botao perigo" href={ templ.SafeURL(rotaVenda(v.ID, "/cancelar")) }>Cancelar</a>
+									}
+								</td>
 							</tr>
 						}
 					</tbody>

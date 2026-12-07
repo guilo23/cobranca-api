@@ -88,6 +88,25 @@ type Link struct {
 	RecusadoEm   *time.Time
 	CriadoEm     time.Time
 	VendaID      *int64
+	// O comprador deste link também pode escolher os dias 1 a 4 (ADR 0011).
+	PermiteDiasIniciais bool
+}
+
+// DiaMinimo é o primeiro dia de pagamento que o comprador pode escolher,
+// salvo num link que permite os dias iniciais (ADR 0011).
+const DiaMinimo = 5
+
+// Abertura é o que o formulário de compra precisa saber do link.
+type Abertura struct {
+	Evento    evento.Evento
+	DiaMinimo int // 1 ou DiaMinimo
+}
+
+func diaMinimo(permiteDiasIniciais bool) int {
+	if permiteDiasIniciais {
+		return 1
+	}
+	return DiaMinimo
 }
 
 // Situacao resume o link para o painel.
@@ -113,8 +132,9 @@ func Novo(pool *pgxpool.Pool, agora func() time.Time) *Servico {
 }
 
 // GerarLink cria um link de compra para um evento publicado com vendas abertas
-// ou ainda por abrir.
-func (s *Servico) GerarLink(ctx context.Context, eventoID int64, apelido string) (Link, error) {
+// ou ainda por abrir. Com permiteDiasIniciais, o comprador também pode
+// escolher os dias de pagamento 1 a 4.
+func (s *Servico) GerarLink(ctx context.Context, eventoID int64, apelido string, permiteDiasIniciais bool) (Link, error) {
 	apelido = strings.Join(strings.Fields(apelido), " ")
 	if len(apelido) > maxTexto {
 		return Link{}, Recusa("Apelido muito longo.")
@@ -131,18 +151,20 @@ func (s *Servico) GerarLink(ctx context.Context, eventoID int64, apelido string)
 		if !s.agora().Before(*e.VendasFim) {
 			return Recusa("O período de vendas do evento já terminou.")
 		}
-		return tx.QueryRow(ctx, `INSERT INTO links_de_compra (evento_id, apelido, valido_ate)
-			VALUES ($1, $2, $3) RETURNING `+colunasLink, eventoID, apelido, s.agora().Add(Validade)).Scan(destinoLink(&l)...)
+		return tx.QueryRow(ctx, `INSERT INTO links_de_compra (evento_id, apelido, valido_ate, permite_dias_iniciais)
+			VALUES ($1, $2, $3, $4) RETURNING `+colunasLink, eventoID, apelido, s.agora().Add(Validade),
+			permiteDiasIniciais).Scan(destinoLink(&l)...)
 	})
 	return l, err
 }
 
 const colunasLink = `id, evento_id, token::text, apelido, valido_ate, revogado_em, ultima_recusa,
-	recusado_em, criado_em, (SELECT v.id FROM vendas v WHERE v.link_de_compra_id = links_de_compra.id)`
+	recusado_em, criado_em, (SELECT v.id FROM vendas v WHERE v.link_de_compra_id = links_de_compra.id),
+	permite_dias_iniciais`
 
 func destinoLink(l *Link) []any {
 	return []any{&l.ID, &l.EventoID, &l.Token, &l.Apelido, &l.ValidoAte, &l.RevogadoEm,
-		&l.UltimaRecusa, &l.RecusadoEm, &l.CriadoEm, &l.VendaID}
+		&l.UltimaRecusa, &l.RecusadoEm, &l.CriadoEm, &l.VendaID, &l.PermiteDiasIniciais}
 }
 
 // ListarLinks devolve os links do evento, dos mais novos para os mais antigos.
@@ -194,55 +216,58 @@ func normalizar(token string) (string, error) {
 // situacaoDoLink lê o link e o evento e diz se o formulário pode ser usado.
 // Com trava, o evento é bloqueado; quem chama já deve tê-lo bloqueado antes
 // de travar o link, na ordem de toda decisão por vaga.
-func (s *Servico) situacaoDoLink(ctx context.Context, q pgx.Tx, token string, travar bool) (linkID int64, e evento.Evento, err error) {
+func (s *Servico) situacaoDoLink(ctx context.Context, q pgx.Tx, token string, travar bool) (linkID int64, a Abertura, err error) {
 	if token, err = normalizar(token); err != nil {
-		return 0, e, err
+		return 0, a, err
 	}
 	consulta := `SELECT id, evento_id, valido_ate, revogado_em IS NOT NULL,
-		EXISTS (SELECT 1 FROM vendas WHERE link_de_compra_id = links_de_compra.id)
+		EXISTS (SELECT 1 FROM vendas WHERE link_de_compra_id = links_de_compra.id), permite_dias_iniciais
 		FROM links_de_compra WHERE token = $1::uuid`
 	if travar {
 		consulta += " FOR UPDATE"
 	}
 	var eventoID int64
 	var validoAte time.Time
-	var revogado, usado bool
-	err = q.QueryRow(ctx, consulta, token).Scan(&linkID, &eventoID, &validoAte, &revogado, &usado)
+	var revogado, usado, diasIniciais bool
+	err = q.QueryRow(ctx, consulta, token).Scan(&linkID, &eventoID, &validoAte, &revogado, &usado, &diasIniciais)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return 0, e, ErrLinkInvalido
+		return 0, a, ErrLinkInvalido
 	case err != nil:
-		return 0, e, err
+		return 0, a, err
 	case usado:
-		return 0, e, ErrLinkUsado
+		return 0, a, ErrLinkUsado
 	}
 	agora := s.agora()
 	if revogado || !agora.Before(validoAte) {
-		return 0, e, ErrLinkInvalido
+		return 0, a, ErrLinkInvalido
 	}
+	a.DiaMinimo = diaMinimo(diasIniciais)
 	if travar {
-		e, err = evento.Bloquear(ctx, q, eventoID)
+		a.Evento, err = evento.Bloquear(ctx, q, eventoID)
 	} else {
-		e, err = evento.Consultar(ctx, q, eventoID)
+		a.Evento, err = evento.Consultar(ctx, q, eventoID)
 	}
 	if err != nil {
-		return 0, e, err
+		return 0, a, err
 	}
+	e := a.Evento
 	if e.Status != evento.Publicado || agora.Before(*e.VendasInicio) || agora.After(*e.VendasFim) {
-		return 0, e, ErrLinkInvalido
+		return 0, a, ErrLinkInvalido
 	}
-	return linkID, e, nil
+	return linkID, a, nil
 }
 
-// Abrir confere o link e devolve o evento para montar o formulário.
-func (s *Servico) Abrir(ctx context.Context, token string) (evento.Evento, error) {
-	var e evento.Evento
+// Abrir confere o link e devolve o evento e o dia mínimo, para montar o
+// formulário.
+func (s *Servico) Abrir(ctx context.Context, token string) (Abertura, error) {
+	var a Abertura
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		_, e, err = s.situacaoDoLink(ctx, tx, token, false)
+		_, a, err = s.situacaoDoLink(ctx, tx, token, false)
 		return err
 	})
-	return e, err
+	return a, err
 }
 
 // pedido é um formulário válido em si mesmo; as regras do evento vêm depois.
@@ -255,7 +280,7 @@ type pedido struct {
 
 var naoDigito = regexp.MustCompile(`\D`)
 
-func interpretar(f Formulario) (pedido, Erros) {
+func interpretar(f Formulario, diaMinimo int) (pedido, Erros) {
 	erros := Erros{}
 	p := pedido{
 		nome:     strings.Join(strings.Fields(f.Nome), " "),
@@ -298,7 +323,8 @@ func interpretar(f Formulario) (pedido, Erros) {
 	case PixParcelado:
 		p.metodo = "pix"
 		p.parcelas = inteiro("parcelas", f.Parcelas, 2, 12, "Escolha de 2 a 12 parcelas.")
-		p.diaPagamento = inteiro("dia_pagamento", f.DiaPagamento, 1, 31, "Escolha um dia de 1 a 31.")
+		p.diaPagamento = inteiro("dia_pagamento", f.DiaPagamento, diaMinimo, 31,
+			fmt.Sprintf("Escolha um dia de %d a 31.", diaMinimo))
 	default:
 		erros.adicionar("forma", "Escolha a forma de pagamento.")
 	}
@@ -325,11 +351,12 @@ func (s *Servico) Comprar(ctx context.Context, token string, f Formulario) (vend
 		if _, err := evento.Bloquear(ctx, tx, eventoID); err != nil {
 			return err
 		}
-		linkID, e, err := s.situacaoDoLink(ctx, tx, token, true)
+		linkID, a, err := s.situacaoDoLink(ctx, tx, token, true)
 		if err != nil {
 			return err
 		}
-		p, erros := interpretar(f)
+		e := a.Evento
+		p, erros := interpretar(f, a.DiaMinimo)
 		if len(erros) == 0 {
 			erros = conferirValor(p, *e.PrecoCentavos)
 		}

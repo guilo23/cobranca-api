@@ -268,3 +268,29 @@ func TestCelulaSegura(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkComDiasIniciais(t *testing.T) {
+	a := montar(t)
+	a.entrar(t)
+	evento := eventoAberto(t, a.pool)
+	comprador := ambiente{url: a.url, cliente: &http.Client{}}
+
+	comum := a.gerarLink(t, evento, "comum")
+	if _, corpo := comprador.pedir(t, "GET", comum, nil); strings.Contains(corpo, `<option value="4">4</option>`) ||
+		!strings.Contains(corpo, `<option value="5">5</option>`) {
+		t.Fatal("link comum oferece os dias 1 a 4")
+	}
+	corpo := a.postar(t, evento+"/links", url.Values{"apelido": {"combinado"}, "dias_iniciais": {"sim"}})
+	m := linkDeCompra.FindStringSubmatch(corpo) // o mais novo vem primeiro
+	if m == nil || !strings.Contains(corpo, "permite dias 1 a 4") {
+		t.Fatal("link com dias iniciais fora do detalhe do evento")
+	}
+	if _, corpo := comprador.pedir(t, "GET", m[0], nil); !strings.Contains(corpo, `<option value="1">1</option>`) {
+		t.Fatal("link combinado sem os dias 1 a 4")
+	}
+	f := compraValida()
+	f.Set("dia_pagamento", "1")
+	if resp, _ := comprador.pedir(t, "POST", m[0], f); resp.StatusCode != http.StatusOK {
+		t.Fatalf("compra com dia 1: %d", resp.StatusCode)
+	}
+}

@@ -42,7 +42,7 @@ func (s *Servidor) gerarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, err = s.compra.GerarLink(r.Context(), id, r.PostFormValue("apelido"))
+	_, err = s.compra.GerarLink(r.Context(), id, r.PostFormValue("apelido"), r.PostFormValue("dias_iniciais") == "sim")
 	s.voltar(w, r, caminho(id, "#links"), err, "Link de compra gerado. Copie e envie ao comprador.")
 }
 
@@ -62,21 +62,22 @@ func (s *Servidor) revogarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
 
 // telaDeCompra é o estado do formulário de compra.
 type telaDeCompra struct {
-	Token  string
-	Evento evento.Evento
-	Form   compra.Formulario
-	Erros  compra.Erros
+	Token     string
+	Evento    evento.Evento
+	DiaMinimo int
+	Form      compra.Formulario
+	Erros     compra.Erros
 }
 
 func (s *Servidor) telaCompra(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	token := r.PathValue("token")
-	e, err := s.compra.Abrir(r.Context(), token)
+	ab, err := s.compra.Abrir(r.Context(), token)
 	if s.respostaDoLink(w, r, err) {
 		return
 	}
-	render(w, r, http.StatusOK, paginaCompra(telaDeCompra{Token: token, Evento: e,
-		Form: compra.Formulario{Quantidade: "1"}}))
+	render(w, r, http.StatusOK, paginaCompra(telaDeCompra{Token: token, Evento: ab.Evento,
+		DiaMinimo: ab.DiaMinimo, Form: compra.Formulario{Quantidade: "1"}}))
 }
 
 // respostaDoLink trata os erros do link; devolve true se já respondeu.
@@ -110,11 +111,11 @@ func (s *Servidor) enviarCompra(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err := s.compra.Comprar(r.Context(), token, f)
 	if erros, ok := errors.AsType[compra.Erros](err); ok {
-		e, err := s.compra.Abrir(r.Context(), token)
+		ab, err := s.compra.Abrir(r.Context(), token)
 		if s.respostaDoLink(w, r, err) {
 			return
 		}
-		render(w, r, http.StatusUnprocessableEntity, paginaCompra(telaDeCompra{token, e, f, erros}))
+		render(w, r, http.StatusUnprocessableEntity, paginaCompra(telaDeCompra{token, ab.Evento, ab.DiaMinimo, f, erros}))
 		return
 	}
 	if s.respostaDoLink(w, r, err) {
@@ -155,7 +156,7 @@ func (s *Servidor) telaVendas(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaVendas(f, eventos, vendas, r.URL.RawQuery))
+	render(w, r, http.StatusOK, paginaVendas(f, eventos, vendas, r.URL.RawQuery, s.lerRecados(r)))
 }
 
 // celulaSegura impede que um nome digitado no formulário público vire

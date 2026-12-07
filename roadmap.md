@@ -39,7 +39,7 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 
 ## Formulário de compra
 - Campos: nome, CPF, e-mail, telefone, quantidade e forma de pagamento, todos obrigatórios.
-- Forma de pagamento com três opções prontas: **cartão**, **Pix à vista** e **Pix parcelado**. Só no Pix parcelado aparecem, também obrigatórios, o número de parcelas (2 a 12) e o dia de pagamento (1 a 31; 29 a 31: último dia em meses menores). Os campos aparecem e somem só com CSS, sem depender de JavaScript; o servidor ignora parcelas e dia nas outras opções.
+- Forma de pagamento com três opções prontas: **cartão**, **Pix à vista** e **Pix parcelado**. Só no Pix parcelado aparecem, também obrigatórios, o número de parcelas (2 a 12) e o dia de pagamento (5 a 31; 29 a 31: último dia em meses menores). Os dias 1 a 4 só aparecem no link de compra gerado com "permitir dias 1 a 4" (ADR 0011). Os campos aparecem e somem só com CSS, sem depender de JavaScript; o servidor ignora parcelas e dia nas outras opções.
 - O comprador não digita valor: o formulário mostra o preço do ingresso e calcula, enquanto ele preenche, o total (preço x quantidade) e, no Pix parcelado, o valor de cada parcela (centavos restantes na 1ª). O cálculo na tela é só informativo (script em `/static`, permitido pela CSP); o servidor recalcula ao salvar. Mínimo de R$ 1,00 por parcela.
 - No cartão, o número de parcelas é escolhido no Checkout, depois da aprovação e dos titulares.
 - Checagem e criação na mesma transação, com o evento travado antes (`evento.Bloquear`):
@@ -74,14 +74,14 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Cobrança = conjunto das parcelas de uma venda, criada quando o comprador envia os titulares. Vocabulário em `GLOSSARY.md`.
 - Centavos restantes na 1ª parcela. Mínimo por QR de R$ 1,00 (confirmar no sandbox).
 - A 1ª parcela (ou o pagamento à vista, e o cartão) não tem vencimento, multa nem juros; sem pagamento, o admin expira a venda.
-- A 2ª parcela vence no dia escolhido do mês seguinte ao do 1º pagamento; as demais, nos meses seguintes (ADR 0006).
+- A 2ª parcela vence no dia escolhido do mês seguinte ao do 1º pagamento; as demais, nos meses seguintes (ADR 0006). Se a 2ª cair a menos de 15 dias do 1º pagamento, ela e as demais passam um mês para a frente (ADR 0011). Os vencimentos são gravados quando a 1ª parcela é quitada, pela data do pagamento.
 - Parcelas podem vencer depois do evento (ADR 0007). Não há pagamento antecipado.
-- Em atraso a partir do dia seguinte ao vencimento, sem tolerância. Multa de 2% (uma vez) + juros simples de 1% ao mês (mês de 30 dias), proporcionais aos dias, arredondando ao centavo. O link mostra sempre o QR com o valor do dia.
-- Casos de teste (parcela de R$ 100): 1 dia = 102,03; 30 = 103,00; 60 = 104,00; 90 = 105,00.
+- Em atraso a partir do dia seguinte ao vencimento, sem tolerância. Multa de 2% (uma vez) + juros simples de 1% ao mês (mês de 30 dias), proporcionais aos dias, arredondando sempre para cima ao centavo (qualquer fração de centavo sobe). O link mostra sempre o QR com o valor do dia.
+- Casos de teste (parcela de R$ 100): 1 dia = 102,04; 30 = 103,00; 60 = 104,00; 90 = 105,00.
 - O valor é conferido pela data do pagamento informada pelo PagBank. QR pago depois da validade, parcela já quitada ou venda cancelada: registra o pagamento, não quita e gera alerta (ADR 0002).
 - Inadimplente: venda com pelo menos uma parcela em atraso; volta a parcelando só quando nenhuma estiver em atraso.
-- Cancelamento automático após 3 meses de inadimplência, contados da parcela em atraso mais antiga ainda aberta.
-- Cancelamento manual pelo admin, com motivo, em qualquer venda ativa: invalida ingressos e links, libera vagas, inativa Checkout aberto (ADR 0003).
+- Cancelamento automático depois de 90 dias de atraso da parcela em atraso mais antiga ainda aberta (no 91º dia; até o 90º o link ainda cobra).
+- Cancelamento manual pelo admin, com motivo e confirmação, em qualquer venda ativa (pendente, aguardando titulares, aguardando pagamento, parcelando, inadimplente ou paga): invalida ingressos e links, tira os e-mails da fila, libera vagas, inativa Checkout aberto (ADR 0003). Manual ou automático, o comprador recebe um e-mail de cancelamento, sem o motivo (PENDENTE: confirmar com o cliente).
 - Reembolso: o negócio não quer devolver. PENDENTE de validação jurídica (CDC arts. 49 e 53). Feito no painel do PagBank e só registrado no sistema (valor, data, motivo).
 - Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004).
 - Correção pelo admin: e-mail do comprador (invalida links enviados e reenvia) e nome/CPF do titular (invalida o QR e reenvia o PDF); ingresso usado não muda. O admin não cria vendas nem muda quantidade, forma de pagamento ou parcelas, e não ignora o limite.
@@ -97,7 +97,8 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Endereço recusado pelo Gmail: o e-mail falha e alerta na venda. Falha temporária: tenta de novo em 1, 2, 4… minutos (até 1 hora); na 10ª falha seguida, desiste e alerta.
 - Resultado desconhecido é reenviado com o mesmo link e o mesmo QR (ADR 0005). Envio interrompido (processo caiu) volta para a fila depois de 5 minutos.
 - As 24h do link do formulário contam do envio efetivo.
-- Parcela cujo e-mail não saiu até o vencimento gera alerta.
+- A partir da 2ª parcela, o link é gerado e o e-mail enfileirado 7 dias antes do vencimento (ADR 0008), ou na hora, se já estiver mais perto. Parcela cujo e-mail não saiu até o vencimento gera alerta (uma vez).
+- O e-mail de cancelamento entra na fila com a prioridade dos reenvios.
 
 ## Ingressos e portaria
 - PDF com evento, data, local, titular, CPF mascarado e QR (apenas token aleatório).
@@ -108,7 +109,7 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 
 ## Telas
 Painel: login, visão geral, eventos (lista, novo, detalhe com resumo de ocupação e links de compra, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
-- Links de compra (no detalhe do evento): gerar com apelido, copiar, revogar; lista com situação (aberto, usado com a venda, expirado, revogado).
+- Links de compra (no detalhe do evento): gerar com apelido e, opcionalmente, "permitir dias 1 a 4"; copiar, revogar; lista com situação (aberto, usado com a venda, expirado, revogado).
 - Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, quantidade, total, método, status, pago e em aberto; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
 - Detalhe da venda: comprador, titulares, parcelas (vencimento, valor, situação), pagamentos, alertas e as ações da venda num só lugar.
 - Resumo do evento: capacidade, ingressos por status (pendentes, aguardando, parcelando, pagos), vagas livres, valor recebido e a receber.
@@ -125,6 +126,7 @@ usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos,
 - [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank.
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
 - [ ] Gmail dedicado; Gmail API (escopo gmail.send; modo "Teste" expira o acesso em 7 dias: publicar em "Em produção")
+- [ ] Cliente: confirmar o e-mail de cancelamento para o comprador
 - [ ] Jurídico: política de reembolso e contrato com multa por inadimplência recorrente (CDC arts. 49, 52 e 53)
 - [ ] Domínio com HTTPS
 
@@ -137,7 +139,7 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 4. PagBank e webhooks. Testes: soma das parcelas = total; timeout pode deixar pedido órfão no PagBank, mas não duplica a parcela; mesmo QR reaproveitado no dia; webhook repetido ou fora de ordem; webhook perdido recuperado pela consulta; QR vencido pago não quita e gera alerta; chargeback bloqueia.
 - [x] 2b. Formulário de compra (remove a planilha). Telas: links de compra, lista de vendas (com CSV) e alertas. Testes: envios simultâneos do mesmo CPF não passam do limite; capacidade com concorrência; CPF com compras anteriores recusado com o restante correto e limite exato aceito; vendas rejeitadas, expiradas ou canceladas liberam o limite; link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período recusado; reenvio do mesmo formulário não duplica a venda; limite de envios por IP.
 - [x] 5. Gmail com fila. Tela: situação da fila em Alertas. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
-- [ ] 6. Parcelas, atraso e cancelamento. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
+- [x] 6. Parcelas, atraso e cancelamento. Tela: "Cancelar venda" na lista de vendas. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; mínimo de 15 dias até a 2ª; dia 1 a 4 só pelo link que permite; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
 - [ ] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [ ] 9. Visão geral, detalhe da venda, resumo do evento, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.

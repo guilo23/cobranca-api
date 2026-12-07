@@ -133,6 +133,8 @@ func (s *Servidor) rotas() []rota {
 		{"POST /vendas/{id}/reenviar-formulario", false, s.reenviarFormulario},
 		{"GET /vendas/{id}/expirar", false, s.telaExpirar},
 		{"POST /vendas/{id}/expirar", false, s.expirarVenda},
+		{"GET /vendas/{id}/cancelar", false, s.telaCancelar},
+		{"POST /vendas/{id}/cancelar", false, s.cancelarVenda},
 		{"POST /vendas/{id}/link-pagamento", false, s.novoLinkPagamento},
 		{"POST /vendas/{id}/liberar-entrada", false, s.liberarEntrada},
 	}

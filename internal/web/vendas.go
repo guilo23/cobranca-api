@@ -144,6 +144,34 @@ func (s *Servidor) expirarVenda(w http.ResponseWriter, r *http.Request) {
 	s.voltar(w, r, "/cobrancas", err, "Venda expirada. As vagas foram liberadas.")
 }
 
+func (s *Servidor) telaCancelar(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.vendas.Obter(r.Context(), id)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaCancelar(v))
+}
+
+func (s *Servidor) cancelarVenda(w http.ResponseWriter, r *http.Request) {
+	id, ok := vendaDaRota(w, r)
+	if !ok {
+		return
+	}
+	err := s.cobranca.Cancelar(r.Context(), id, r.PostFormValue("motivo"))
+	if err == nil {
+		// Se falhar, a consulta periódica tenta de novo.
+		if e := s.cobranca.InativarCheckouts(r.Context()); e != nil {
+			slog.Warn("inativar checkouts", "erro", e)
+		}
+	}
+	s.voltar(w, r, "/vendas", err, "Venda cancelada. As vagas foram liberadas e o comprador será avisado por e-mail.")
+}
+
 func (s *Servidor) novoLinkPagamento(w http.ResponseWriter, r *http.Request) {
 	id, ok := vendaDaRota(w, r)
 	if !ok {

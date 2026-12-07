@@ -156,3 +156,26 @@ func TestLinkSoApareceComAOpcao(t *testing.T) {
 		t.Fatal("link mostrado sem MOSTRAR_LINKS")
 	}
 }
+
+func TestCancelarVenda(t *testing.T) {
+	a, venda := montarVenda(t, Opcoes{})
+	a.entrar(t)
+	if _, corpo := a.pedir(t, "GET", "/vendas", nil); !strings.Contains(corpo, venda+"/cancelar") {
+		t.Fatal("venda ativa sem o botão Cancelar")
+	}
+	resp, corpo := a.pedir(t, "GET", venda+"/cancelar", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Confirmar cancelamento") || a.status(t) != "pendente" {
+		t.Fatalf("confirmação: %d, %s", resp.StatusCode, a.status(t))
+	}
+	if corpo = a.postar(t, venda+"/cancelar", url.Values{"motivo": {" "}}); !strings.Contains(corpo, "Informe o motivo do cancelamento.") ||
+		a.status(t) != "pendente" {
+		t.Fatalf("sem motivo: %s", a.status(t))
+	}
+	corpo = a.postar(t, venda+"/cancelar", url.Values{"motivo": {"Não estuda na escola"}})
+	if !strings.Contains(corpo, "Venda cancelada.") || a.status(t) != "cancelada" || strings.Contains(corpo, venda+"/cancelar") {
+		t.Fatalf("cancelar: %s", a.status(t))
+	}
+	if resp, _ = a.pedir(t, "GET", "/vendas/999/cancelar", nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("venda inexistente: %d", resp.StatusCode)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/encargos"
 	"github.com/guilo23/cobranca-api/internal/pagbank"
 	"github.com/guilo23/cobranca-api/internal/venda"
 )
@@ -200,13 +201,21 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 	if _, err := tx.Exec(ctx, "UPDATE parcelas SET quitada_em = $2 WHERE id = $1", tt.parcelaID, pagoEm); err != nil {
 		return 0, err
 	}
-	// Tudo quitado: paga. Senão, o 1º pagamento leva a parcelando.
+	// A 1ª parcela quitada define o calendário das demais (ADR 0006 e 0011).
+	if numero == 1 {
+		if err := definirVencimentos(ctx, tx, tt.vendaID); err != nil {
+			return 0, err
+		}
+	}
+	// Tudo quitado: paga. Senão, o 1º pagamento leva a parcelando, e a
+	// inadimplente volta a parcelando quando nenhuma parcela fica em atraso.
 	_, err := tx.Exec(ctx, `UPDATE vendas v SET atualizado_em = now(), status = CASE
 			WHEN NOT EXISTS (SELECT 1 FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
 				WHERE c.venda_id = v.id AND p.quitada_em IS NULL) THEN 'paga'
 			WHEN v.status = 'aguardando_pagamento' THEN 'parcelando'
+			WHEN v.status = 'inadimplente' AND NOT `+emAtraso+` THEN 'parcelando'
 			ELSE v.status END
-		WHERE v.id = $1`, tt.vendaID)
+		WHERE v.id = $2`, encargos.Data(s.agora()), tt.vendaID)
 	return id, err
 }
 

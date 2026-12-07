@@ -20,8 +20,9 @@ import (
 type Tipo string
 
 const (
-	Formulario Tipo = "formulario" // link do formulário dos titulares
-	Pagamento  Tipo = "pagamento"  // link de pagamento de uma parcela
+	Formulario   Tipo = "formulario"   // link do formulário dos titulares
+	Pagamento    Tipo = "pagamento"    // link de pagamento de uma parcela
+	Cancelamento Tipo = "cancelamento" // aviso de venda cancelada, sem link
 )
 
 // Prioridade: menor sai antes. A ordem vem do roadmap.
@@ -32,6 +33,8 @@ const (
 	PrioridadeFormulario Prioridade = 2
 	PrioridadeIngresso   Prioridade = 3
 	PrioridadeReenvio    Prioridade = 4
+	// O aviso de cancelamento não tem prazo: sai junto dos reenvios.
+	PrioridadeAviso Prioridade = 4
 )
 
 // ValidadeDoFormulario conta do envio efetivo do e-mail.
@@ -43,7 +46,7 @@ type Pedido struct {
 	Tipo       Tipo
 	Parcela    int // só no Pagamento
 	Prioridade Prioridade
-	Token      string
+	Token      string // vazio só no Cancelamento
 }
 
 // Enfileirar põe o e-mail na fila, na transação de quem gerou o link, que já
@@ -54,11 +57,17 @@ func Enfileirar(ctx context.Context, tx pgx.Tx, p Pedido) error {
 	switch {
 	case p.Tipo == Pagamento && p.Parcela >= 1:
 		parcela = &p.Parcela
-	case p.Tipo != Formulario:
+	case p.Tipo != Formulario && p.Tipo != Cancelamento:
 		return fmt.Errorf("e-mail inválido: %+v", p)
 	}
-	if p.Token == "" {
+	var token *string
+	switch {
+	case p.Tipo == Cancelamento && p.Token != "":
+		return errors.New("e-mail de cancelamento não leva link")
+	case p.Tipo != Cancelamento && p.Token == "":
 		return errors.New("e-mail sem token")
+	case p.Token != "":
+		token = &p.Token
 	}
 	if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'cancelado', token = NULL
 		WHERE venda_id = $1 AND tipo = $2 AND parcela IS NOT DISTINCT FROM $3 AND status = 'pendente'`,
@@ -67,7 +76,7 @@ func Enfileirar(ctx context.Context, tx pgx.Tx, p Pedido) error {
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO emails (venda_id, tipo, parcela, prioridade, para, token)
 		SELECT id, $2, $3, $4, email, $5 FROM vendas WHERE id = $1`,
-		p.VendaID, p.Tipo, parcela, p.Prioridade, p.Token)
+		p.VendaID, p.Tipo, parcela, p.Prioridade, token)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = fmt.Errorf("enfileirar e-mail: venda %d não encontrada", p.VendaID)
 	}

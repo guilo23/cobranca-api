@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	texttemplate "text/template"
+	"time"
 
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
 )
@@ -20,6 +21,16 @@ type dados struct {
 	Metodo           string // pix ou cartao
 	Parcela, DeTotal int    // parcela N de M (M = 1 no cartão e no Pix à vista)
 	ValorCentavos    int64
+	Vencimento       *time.Time // a partir da 2ª parcela (data civil)
+	Vencida          bool       // o vencimento já passou quando o e-mail saiu
+}
+
+// VenceEm é o vencimento como dd/mm/aaaa; vazio sem vencimento.
+func (d dados) VenceEm() string {
+	if d.Vencimento == nil {
+		return ""
+	}
+	return d.Vencimento.Format("02/01/2006")
 }
 
 func (d dados) Ingressos() string {
@@ -68,15 +79,29 @@ Se você não reconhece esta compra, ignore este e-mail.</p>`,
 		assunto: `{{if gt .DeTotal 1}}Parcela {{.Parcela}} de {{.DeTotal}}{{else}}Pagamento dos ingressos{{end}}: {{.Evento}}`,
 		texto: `Olá, {{.Comprador}}!
 
-{{if eq .Parcela 1}}Recebemos os titulares dos seus ingressos para {{.Evento}}. {{end}}Para garantir os ingressos, {{.Instrucao}} pelo link:
+{{if eq .Parcela 1}}Recebemos os titulares dos seus ingressos para {{.Evento}}. {{end}}{{if .Vencida}}A {{.Parcela}}ª parcela (de {{.DeTotal}}) dos seus ingressos para {{.Evento}}, de {{.Valor}}, venceu em {{.VenceEm}}. O valor com multa e juros aparece na página do link. Pague por Pix pelo link:{{else if .VenceEm}}A {{.Parcela}}ª parcela (de {{.DeTotal}}) dos seus ingressos para {{.Evento}}, de {{.Valor}}, vence em {{.VenceEm}}. Pague por Pix pelo link:{{else}}Para garantir os ingressos, {{.Instrucao}} pelo link:{{end}}
 {{.Link}}
 
-O link é o mesmo até o pagamento: guarde este e-mail.
+O link é o mesmo até o pagamento: guarde este e-mail.{{if and .VenceEm (not .Vencida)}}
+Depois do vencimento, entram multa e juros; a página do link mostra sempre o valor do dia.{{end}}
 `,
 		html: `<p>Olá, {{.Comprador}}!</p>
-<p>{{if eq .Parcela 1}}Recebemos os titulares dos seus ingressos para <strong>{{.Evento}}</strong>. {{end}}Para garantir os ingressos, {{.Instrucao}} pelo link:</p>
+<p>{{if eq .Parcela 1}}Recebemos os titulares dos seus ingressos para <strong>{{.Evento}}</strong>. {{end}}{{if .Vencida}}A {{.Parcela}}ª parcela (de {{.DeTotal}}) dos seus ingressos para <strong>{{.Evento}}</strong>, de {{.Valor}}, venceu em <strong>{{.VenceEm}}</strong>. O valor com multa e juros aparece na página do link. Pague por Pix pelo link:{{else if .VenceEm}}A {{.Parcela}}ª parcela (de {{.DeTotal}}) dos seus ingressos para <strong>{{.Evento}}</strong>, de {{.Valor}}, vence em <strong>{{.VenceEm}}</strong>. Pague por Pix pelo link:{{else}}Para garantir os ingressos, {{.Instrucao}} pelo link:{{end}}</p>
 {{template "botao" .}}
-<p>O link é o mesmo até o pagamento: guarde este e-mail.</p>`,
+<p>O link é o mesmo até o pagamento: guarde este e-mail.{{if and .VenceEm (not .Vencida)}}<br>
+Depois do vencimento, entram multa e juros; a página do link mostra sempre o valor do dia.{{end}}</p>`,
+	},
+	Cancelamento: {
+		assunto: `Compra cancelada: {{.Evento}}`,
+		texto: `Olá, {{.Comprador}}!
+
+Sua compra de {{.Ingressos}} para {{.Evento}} foi cancelada. Os ingressos e os links de pagamento enviados antes deixaram de valer.
+
+Se tiver dúvidas, responda este e-mail.
+`,
+		html: `<p>Olá, {{.Comprador}}!</p>
+<p>Sua compra de {{.Ingressos}} para <strong>{{.Evento}}</strong> foi cancelada. Os ingressos e os links de pagamento enviados antes deixaram de valer.</p>
+<p>Se tiver dúvidas, responda este e-mail.</p>`,
 	},
 }
 
