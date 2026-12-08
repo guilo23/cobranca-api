@@ -123,6 +123,7 @@ func (s *Servidor) rotas() []rota {
 		{"POST /eventos/{id}/rascunho", false, s.despublicarEvento},
 		{"POST /eventos/{id}/links", false, s.gerarLinkDeCompra},
 		{"POST /links/{id}/revogar", false, s.revogarLinkDeCompra},
+		{"POST /vendas/{id}/link-de-extras", false, s.gerarLinkDeExtras},
 		{"GET /vendas", false, s.telaVendas},
 		{"GET /vendas.csv", false, s.exportarVendas},
 		{"GET /alertas", false, s.telaAlertas},
@@ -240,7 +241,8 @@ func lerFormulario(r *http.Request) evento.Formulario {
 	v := r.PostFormValue
 	return evento.Formulario{
 		Nome: v("nome"), Descricao: v("descricao"), Data: v("data"), Local: v("local"),
-		Preco: v("preco"), Capacidade: v("capacidade"), LimitePorComprador: v("limite_por_comprador"),
+		PrecoPacote: v("preco_pacote"), IngressosNoPacote: v("ingressos_no_pacote"), PrecoExtra: v("preco_extra"),
+		Capacidade: v("capacidade"), LimitePorComprador: v("limite_por_comprador"),
 		VendasInicio: v("vendas_inicio"), VendasFim: v("vendas_fim"),
 	}
 }

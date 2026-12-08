@@ -3,6 +3,7 @@ package cobranca_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -330,5 +331,62 @@ func TestCancelarVendaPendente(t *testing.T) {
 	}
 	if a.status(id) != "cancelada" {
 		t.Fatalf("status = %s", a.status(id))
+	}
+}
+
+// extras cria uma venda de extras ligada ao pacote, com o status dado.
+func (a *ambiente) extras(pacote int64, status string) int64 {
+	a.t.Helper()
+	var id int64
+	if err := a.pool.QueryRow(context.Background(), `INSERT INTO vendas (evento_id, cliente_id, nome, email,
+			telefone, quantidade, tipo, venda_pacote_id, preco_pacote_centavos, ingressos_no_pacote,
+			preco_extra_centavos, quantidade_extras, valor_total_centavos, metodo, parcelas, status,
+			cancelada_em, motivo_cancelamento)
+		SELECT evento_id, cliente_id, nome, email, telefone, 1, 'extras', id, 0, 0, 10000, 1, 10000, 'pix', 1, $2,
+			CASE WHEN $2 = 'cancelada' THEN now() END, CASE WHEN $2 = 'cancelada' THEN 'antes' END
+		FROM vendas WHERE id = $1 RETURNING id`, pacote, status).Scan(&id); err != nil {
+		a.t.Fatal(err)
+	}
+	return id
+}
+
+// Cancelar o pacote cancela junto as vendas de extras ativas (ADR 0012).
+func TestCancelarPacoteCancelaOsExtras(t *testing.T) {
+	a := montar(t)
+	ctx := context.Background()
+	pacote, _ := a.venda("pix", 1, 2)
+	pendente := a.extras(pacote, "pendente")
+	paga := a.extras(pacote, "paga")
+	antes := a.extras(pacote, "cancelada")
+	outro, _ := a.venda("pix", 1, 1)
+	sozinha := a.extras(outro, "aguardando_pagamento")
+
+	// Extras cancelados sozinhos não mexem no pacote.
+	if err := a.svc.Cancelar(ctx, sozinha, "não quis mais"); err != nil {
+		t.Fatal(err)
+	}
+	if a.status(outro) != "aguardando_pagamento" {
+		t.Fatalf("pacote = %s", a.status(outro))
+	}
+
+	if err := a.svc.Cancelar(ctx, pacote, "desistiu"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{pacote, pendente, paga} {
+		if a.status(id) != "cancelada" {
+			t.Fatalf("venda %d = %s", id, a.status(id))
+		}
+	}
+	quer := fmt.Sprintf("Cancelada junto com a venda do pacote (#%d): desistiu", pacote)
+	if got := a.texto("SELECT motivo_cancelamento FROM vendas WHERE id = $1", paga); got != quer {
+		t.Fatalf("motivo = %s", got)
+	}
+	if got := a.texto("SELECT motivo_cancelamento FROM vendas WHERE id = $1", antes); got != "antes" {
+		t.Fatalf("venda já cancelada mudou: %s", got)
+	}
+	// Um aviso de cancelamento por venda.
+	if got := a.texto(`SELECT string_agg(venda_id::text, ' ' ORDER BY venda_id) FROM emails
+		WHERE tipo = 'cancelamento'`); got != fmt.Sprintf("%d %d %d %d", pacote, pendente, paga, sozinha) {
+		t.Fatalf("avisos = %s", got)
 	}
 }

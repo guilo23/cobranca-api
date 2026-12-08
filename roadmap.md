@@ -4,7 +4,7 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 
 ## Fluxo
 1. Venda combinada no WhatsApp. O admin gera no painel um link de compra do evento e o envia ao comprador pelo WhatsApp (manual por enquanto). ADR 0009.
-2. O comprador preenche o formulário de compra; a checagem automática (limite, capacidade, período) cria a venda pendente ou recusa com o motivo.
+2. O comprador preenche o formulário de compra: o pacote do evento, com ou sem ingressos extras (ADR 0012). A checagem automática (pacote único por CPF, limite de extras, capacidade, período) cria a venda pendente ou recusa com o motivo.
 3. Aprovação manual: a vendedora confere se o comprador pode comprar (ex.: se estuda na escola do evento).
 4. E-mail com formulário: nome e CPF de cada titular
 5. Cobrança: e-mail com um link de pagamento fixo por parcela (ADR 0001). O pedido no PagBank só é criado quando o comprador abre o link.
@@ -15,6 +15,8 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 7. Após o 1º pagamento: um PDF por ingresso, em e-mails separados, só para o comprador
 8. Portaria faz o check-in pelo QR
 
+Extras depois do pacote: quem tem o pacote com o 1º pagamento feito recebe do admin um link de extras; a venda de extras é própria, ligada à do pacote, e segue do passo 3 em diante (com aprovação manual).
+
 ## Acesso ao painel
 - Usuários criados pelo comando `criar-usuario`, com papel admin ou portaria; não há cadastro pela web.
 - Portaria só acessa o leitor de QR e a busca por CPF, que mostra nome do titular, CPF mascarado e se o ingresso está liberado, usado ou bloqueado (sem valores nem dados do comprador).
@@ -24,12 +26,13 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 ## Eventos
 - Rascunho exige só o nome e pode ter data passada; o que for preenchido precisa ser válido.
 - Publicado exige tudo, menos a descrição.
-- Preço maior que zero (não há evento gratuito); capacidade de pelo menos 1; limite por comprador entre 1 e a capacidade.
+- Um único pacote por evento (vários pacotes: Futuro): preço do pacote maior que zero (não há evento gratuito) e ingressos no pacote de pelo menos 1, contando o do comprador (os demais são brindes). Preço do ingresso extra maior que zero.
+- Todo evento oferece extras. Capacidade maior que os ingressos do pacote; limite de extras por comprador entre 1 e a capacidade menos os ingressos do pacote.
 - Início das vendas antes do fim; fim até a data e hora do evento.
 - Não publica evento com data passada, nem muda a data de um publicado para o passado. Os outros campos de um evento já realizado podem ser corrigidos.
 - Evento é editado pelo detalhe e pode voltar a rascunho; não há exclusão. Travas com vendas: ver abaixo.
-- Evento: nome, descrição, data, local, preço, capacidade, limite por comprador (somado por CPF), início e fim das vendas, rascunho ou publicado.
-- Evento com vendas: preço novo e limite menor valem só para vendas novas; capacidade não fica abaixo do vendido; voltar a rascunho mantém as vendas e faz os links de compra recusarem envios até a nova publicação.
+- Evento: nome, descrição, data, local, preço do pacote, ingressos no pacote, preço do extra, capacidade, limite de extras por comprador (somado por CPF), início e fim das vendas, rascunho ou publicado.
+- Evento com vendas: preços novos, ingressos no pacote diferentes e limite menor valem só para vendas novas; capacidade não fica abaixo do vendido; voltar a rascunho mantém as vendas e faz os links de compra recusarem envios até a nova publicação.
 
 ## Link de compra (ADR 0009)
 - Gerado pelo admin no detalhe de um evento publicado, com um apelido interno opcional (ex.: nome do contato no WhatsApp), sem dados do comprador. Identificado por um UUID aleatório, guardado em texto para o admin poder copiar de novo (só abre o formulário de compra).
@@ -38,27 +41,40 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 - Link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período de vendas: o formulário não abre, com mensagem genérica.
 
 ## Formulário de compra
-- Campos: nome, CPF, e-mail, telefone, quantidade e forma de pagamento, todos obrigatórios.
+- O formulário mostra o pacote do evento: preço e o que inclui (o ingresso do comprador e os brindes).
+- Campos: nome, CPF, e-mail, telefone e forma de pagamento, todos obrigatórios. A caixa "Quero ingressos extras" revela a quantidade de extras (de 1 até o limite), só com CSS; desmarcada, a venda é só do pacote.
 - Forma de pagamento com três opções prontas: **cartão**, **Pix à vista** e **Pix parcelado**. Só no Pix parcelado aparecem, também obrigatórios, o número de parcelas (2 a 12) e o dia de pagamento (5 a 31; 29 a 31: último dia em meses menores). Os dias 1 a 4 só aparecem no link de compra gerado com "permitir dias 1 a 4" (ADR 0011). Os campos aparecem e somem só com CSS, sem depender de JavaScript; o servidor ignora parcelas e dia nas outras opções.
-- O comprador não digita valor: o formulário mostra o preço do ingresso e calcula, enquanto ele preenche, o total (preço x quantidade) e, no Pix parcelado, o valor de cada parcela (centavos restantes na 1ª). O cálculo na tela é só informativo (script em `/static`, permitido pela CSP); o servidor recalcula ao salvar. Mínimo de R$ 1,00 por parcela.
+- O comprador não digita valor: o formulário mostra os preços e calcula, enquanto ele preenche, o total (pacote + extra x extras; na venda de extras, pacote = 0) e, no Pix parcelado, o valor de cada parcela (centavos restantes na 1ª). O cálculo na tela é só informativo (script em `/static`, permitido pela CSP); o servidor recalcula ao salvar. Mínimo de R$ 1,00 por parcela.
 - No cartão, o número de parcelas é escolhido no Checkout, depois da aprovação e dos titulares.
 - Checagem e criação na mesma transação, com o evento travado antes (`evento.Bloquear`):
   - período de vendas;
-  - limite por comprador: soma das vendas ativas do CPF no evento (rejeitadas, expiradas e canceladas não contam) mais a quantidade pedida. Acima do limite, recusa e informa só quantos ingressos o CPF ainda pode comprar (0 incluído);
-  - capacidade: informa quantas vagas restam.
+  - pacote: um por CPF no evento, entre as vendas ativas (rejeitadas, expiradas e canceladas liberam o CPF). CPF com pacote ativo: recusa e orienta a falar com quem enviou o link;
+  - limite de extras: soma dos extras de todas as vendas ativas do CPF no evento (de pacote e de extras) mais os pedidos. Os ingressos do pacote não contam. Acima do limite, recusa e informa só quantos extras o CPF ainda pode comprar (0 incluído);
+  - capacidade: conta todos os ingressos das vendas ativas (do comprador, brindes e extras); informa quantas vagas restam.
 - Recusa não cria venda e não gasta o link: o comprador corrige e envia de novo enquanto o link valer. O link guarda só a última recusa (motivo e hora), visível na lista de links.
 - Limite de 10 envios por hora por IP e por link.
-- A venda criada fica pendente e guarda o preço unitário da época. O cliente (por CPF) fica com os dados mais recentes; cada venda guarda os do próprio envio.
+- A venda criada fica pendente e guarda uma cópia da época: preço do pacote, ingressos no pacote, preço do extra e quantidade de extras. A quantidade de ingressos da venda (ingressos do pacote + extras) define os titulares e os PDFs. O cliente (por CPF) fica com os dados mais recentes; cada venda guarda os do próprio envio.
 - Depois de enviada, o comprador não edita a venda: a vendedora rejeita com motivo e gera um link novo.
 - Proteção: validação no servidor, CSRF por `http.CrossOriginProtection`, a mesma CSP e o limite de envios. Nenhuma mensagem revela dados de outras vendas.
 - Vendas importadas da planilha antes da troca continuam valendo, sem link de compra de origem.
+
+## Link de extras (ADR 0012)
+- Extras na mesma hora do pacote: pela caixa do formulário de compra. Depois, só pelo link de extras.
+- Gerado pelo admin na lista de vendas ("Link de extras", ao lado do comprador), só para uma venda de pacote ativa com o 1º pagamento feito (parcelando ou paga). Fica preso ao CPF do comprador, ao evento e à venda do pacote.
+- Mesmas regras do link de compra: UUID em texto, uso único, 48 horas, revogável; o admin pode marcar "permitir dias 1 a 4".
+- O formulário mostra o evento, o preço do extra e o primeiro nome do comprador, e pede só a quantidade de extras (pelo menos 1) e a forma de pagamento (parcelas e dia escolhidos de novo). E-mail e telefone vêm do cliente.
+- Recusa a quantidade acima do limite, informando quantos extras ainda cabem, e acima das vagas. Pacote que deixou de estar ativo, ou link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período: o formulário não abre, com mensagem genérica.
+- A venda de extras nasce pendente e passa pela aprovação manual, como a do pacote: a vendedora confere as vagas e a ordem dos pedidos.
 
 ## Status da venda
 pendente -> aguardando_titulares -> aguardando_pagamento -> parcelando -> paga
 Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma parcela estiver em atraso), cancelada
 
 ## Regras
-- Vendas ativas contam no limite e na capacidade; rejeitada, expirada ou cancelada libera a vaga.
+- Vendas ativas contam no pacote por CPF, no limite de extras e na capacidade; rejeitada, expirada ou cancelada libera a vaga e o CPF.
+- Venda é de pacote (com ou sem extras) ou só de extras, ligada à venda do pacote. Valor total = preço do pacote + preço do extra x extras, com pacote = 0 na venda de extras; calculado numa única função e conferido por constraint no banco.
+- Cancelar a venda do pacote, manual ou automático, cancela junto as vendas de extras ativas ligadas a ela, cada uma com o próprio e-mail de cancelamento. A venda de extras pode ser cancelada sozinha.
+- No formulário dos titulares da venda do pacote, o 1º titular é o comprador (nome e CPF da venda, sem edição); a aprovação manual confere que quem compra é o formando.
 - Formulário dos titulares: token aleatório, link de 24h, uso único. A venda NÃO expira sozinha: só o admin expira. Reenviar gera token novo e invalida o anterior.
 - Aprovar e rejeitar valem só para venda pendente; a rejeição exige motivo. Evento em rascunho não aprova; o período de vendas não conta na aprovação.
 - Expirar vale para venda aguardando titulares ou aguardando o 1º pagamento, com confirmação.
@@ -108,16 +124,16 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Mudança de data ou local com ingressos emitidos: alerta com o número de PDFs desatualizados e ação "Reenviar ingressos" (QRs não mudam). Cancelar o evento inteiro fica fora do MVP.
 
 ## Telas
-Painel: login, visão geral, eventos (lista, novo, detalhe com resumo de ocupação e links de compra, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
+Painel: login, visão geral, eventos (lista, novo com pacote e extra, detalhe com resumo de ocupação e links de compra, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
 - Links de compra (no detalhe do evento): gerar com apelido e, opcionalmente, "permitir dias 1 a 4"; copiar, revogar; lista com situação (aberto, usado com a venda, expirado, revogado).
-- Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, quantidade, total, método, status, pago e em aberto; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
+- Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, tipo (pacote ou extras), ingressos, total, método, status, pago e em aberto; botão "Link de extras" ao lado do comprador com pacote ativo e 1º pagamento feito; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
 - Detalhe da venda: comprador, titulares, parcelas (vencimento, valor, situação), pagamentos, alertas e as ações da venda num só lugar.
 - Resumo do evento: capacidade, ingressos por status (pendentes, aguardando, parcelando, pagos), vagas livres, valor recebido e a receber.
-Comprador: formulário de compra, formulário dos titulares, página do link de pagamento. Portaria: leitor de QR, busca por CPF.
+Comprador: formulário de compra, formulário de extras, formulário dos titulares, página do link de pagamento. Portaria: leitor de QR, busca por CPF.
 Visual: menu lateral escuro, azul de destaque (#0a5fe0), fundo claro, cartões brancos.
 
 ## Tabelas
-usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, emails, fila_de_email, links_de_compra, alertas
+usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, emails, fila_de_email, links_de_compra (inclui os links de extras), alertas
 
 ## Pendências externas
 - [ ] Conta PagBank, chave Pix e token de sandbox
@@ -140,9 +156,10 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 2b. Formulário de compra (remove a planilha). Telas: links de compra, lista de vendas (com CSV) e alertas. Testes: envios simultâneos do mesmo CPF não passam do limite; capacidade com concorrência; CPF com compras anteriores recusado com o restante correto e limite exato aceito; vendas rejeitadas, expiradas ou canceladas liberam o limite; link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período recusado; reenvio do mesmo formulário não duplica a venda; limite de envios por IP.
 - [x] 5. Gmail com fila. Tela: situação da fila em Alertas. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
 - [x] 6. Parcelas, atraso e cancelamento. Tela: "Cancelar venda" na lista de vendas. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; mínimo de 15 dias até a 2ª; dia 1 a 4 só pelo link que permite; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
+- [x] 6b. Pacotes e ingressos extras (ADR 0012). Sem vendas reais: o banco é resetado e a migration nova recusa rodar com vendas. O evento troca o preço por preço do pacote, ingressos no pacote e preço do extra; a venda ganha tipo, cópia dos preços, extras e a venda do pacote. Telas: evento, formulário de compra, link e formulário de extras, coluna e botão na lista de vendas. Testes: total (tabela: só pacote, pacote + N extras, só extras, Pix parcelado no mínimo por parcela); envios simultâneos do mesmo CPF compram um pacote só; segundo pacote recusado; pacote cancelado, rejeitado ou expirado libera o CPF; link de extras recusado sem pacote ativo; limite somando os extras de todas as vendas, com o restante correto e o limite exato aceito; extras simultâneos não estouram limite nem capacidade; brindes contam na capacidade; mudar preços do evento não altera vendas; cancelar o pacote cancela os extras; 1º titular é o comprador.
 - [ ] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [ ] 9. Visão geral, detalhe da venda, resumo do evento, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.
 
 ## Futuro
-WhatsApp automático (envio do link de compra). Pagamento antecipado de parcelas. Cancelamento do evento inteiro. Contrato com multa por inadimplência recorrente.
+Vários pacotes por evento. WhatsApp automático (envio do link de compra e do link de extras). Pagamento antecipado de parcelas. Cancelamento do evento inteiro. Contrato com multa por inadimplência recorrente.

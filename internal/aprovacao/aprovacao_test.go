@@ -61,7 +61,8 @@ func (a *ambiente) evento(nome string, vendas ...[3]string) int64 {
 	a.t.Helper()
 	ctx := context.Background()
 	id, err := a.ev.Criar(ctx, evento.Formulario{
-		Nome: "Festa " + nome, Data: "2030-06-10T20:00", Local: "Salão", Preco: "100,00",
+		Nome: "Festa " + nome, Data: "2030-06-10T20:00", Local: "Salão",
+		PrecoPacote: "100,00", IngressosNoPacote: "1", PrecoExtra: "100,00",
 		Capacidade: "100", LimitePorComprador: "10",
 		VendasInicio: "2030-01-01T00:00", VendasFim: "2030-06-01T00:00",
 	})
@@ -76,9 +77,11 @@ func (a *ambiente) evento(nome string, vendas ...[3]string) int64 {
 		err := a.pool.QueryRow(ctx, `WITH c AS (
 				INSERT INTO clientes (cpf, nome, email, telefone) VALUES ($2, $3, 'p@exemplo.com', '11999990000')
 				ON CONFLICT (cpf) DO UPDATE SET nome = excluded.nome RETURNING id)
-			INSERT INTO vendas (evento_id, cliente_id, nome, email, telefone, quantidade,
-				preco_unitario_centavos, valor_total_centavos, metodo, parcelas)
-			SELECT $1, c.id, $3, 'p@exemplo.com', '11999990000', $4::int, 10000, 10000 * $4::int, 'pix', 1 FROM c
+			INSERT INTO vendas (evento_id, cliente_id, nome, email, telefone, quantidade, tipo,
+				preco_pacote_centavos, ingressos_no_pacote, preco_extra_centavos, quantidade_extras,
+				valor_total_centavos, metodo, parcelas)
+			SELECT $1, c.id, $3, 'p@exemplo.com', '11999990000', $4::int, 'pacote',
+				10000, 1, 10000, $4::int - 1, 10000 * $4::int, 'pix', 1 FROM c
 			RETURNING id`, id, v[1], "Pessoa "+v[0], v[2]).Scan(&vendaID)
 		if err != nil {
 			a.t.Fatal(err)

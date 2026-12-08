@@ -21,7 +21,7 @@ func TestFluxoDePagamentoPix(t *testing.T) {
 	formulario := a.aprovar(t, venda)
 
 	comprador := ambiente{url: a.url, cliente: &http.Client{CheckRedirect: a.cliente.CheckRedirect}}
-	_, corpo := comprador.pedir(t, "POST", formulario, url.Values{"nome": {"Ana", "Bruno"}, "cpf": {"52998224725", "11144477735"}})
+	_, corpo := comprador.pedir(t, "POST", formulario, url.Values{"nome": {"Bruno"}, "cpf": {"11144477735"}})
 	m := linkDePagamento.FindStringSubmatch(corpo)
 	if m == nil {
 		t.Fatalf("sem link de pagamento: %s", corpo)
@@ -89,7 +89,7 @@ func TestPagamentoIndisponivelSemPagBank(t *testing.T) {
 	a, venda := montarVenda(t, Opcoes{MostrarLinks: true})
 	a.entrar(t)
 	formulario := a.aprovar(t, venda)
-	_, corpo := a.pedir(t, "POST", formulario, url.Values{"nome": {"Ana", "Bruno"}, "cpf": {"52998224725", "11144477735"}})
+	_, corpo := a.pedir(t, "POST", formulario, url.Values{"nome": {"Bruno"}, "cpf": {"11144477735"}})
 	link := linkDePagamento.FindStringSubmatch(corpo)[1]
 	if resp, corpo := a.pedir(t, "GET", link, nil); resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(corpo, "indisponível") {
 		t.Fatalf("sem PagBank: %d", resp.StatusCode)
@@ -109,7 +109,7 @@ func TestCartaoRedirecionaParaOCheckout(t *testing.T) {
 	}
 	a.entrar(t)
 	formulario := a.aprovar(t, venda)
-	_, corpo := a.pedir(t, "POST", formulario, url.Values{"nome": {"Ana", "Bruno"}, "cpf": {"52998224725", "11144477735"}})
+	_, corpo := a.pedir(t, "POST", formulario, url.Values{"nome": {"Bruno"}, "cpf": {"11144477735"}})
 	link := linkDePagamento.FindStringSubmatch(corpo)[1]
 	resp, _ := a.pedir(t, "GET", link, nil)
 	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "https://pagamento.exemplo/CHEC_") {

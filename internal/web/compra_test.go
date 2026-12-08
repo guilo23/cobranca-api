@@ -20,9 +20,9 @@ import (
 func eventoAberto(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	var id int64
-	if err := pool.QueryRow(context.Background(), `INSERT INTO eventos (nome, data, local, preco_centavos,
-		capacidade, limite_por_comprador, vendas_inicio, vendas_fim, status)
-		VALUES ('Formatura 3º B', '2099-01-01', 'Ginásio', 10000, 10, 2, '2020-01-01', '2098-12-01', 'publicado')
+	if err := pool.QueryRow(context.Background(), `INSERT INTO eventos (nome, data, local, preco_pacote_centavos,
+		ingressos_no_pacote, preco_extra_centavos, capacidade, limite_por_comprador, vendas_inicio, vendas_fim, status)
+		VALUES ('Formatura 3º B', '2099-01-01', 'Ginásio', 10000, 1, 10000, 10, 2, '2020-01-01', '2098-12-01', 'publicado')
 		RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func (a ambiente) gerarLink(t *testing.T, evento, apelido string) string {
 func compraValida() url.Values {
 	return url.Values{
 		"nome": {"Ana Compradora"}, "cpf": {"529.982.247-25"}, "email": {"ana@exemplo.com"},
-		"telefone": {"(11) 99999-0000"}, "quantidade": {"2"}, "forma": {"pix_parcelado"},
+		"telefone": {"(11) 99999-0000"}, "quer_extras": {"sim"}, "extras": {"1"}, "forma": {"pix_parcelado"},
 		"parcelas": {"2"}, "dia_pagamento": {"10"},
 	}
 }
@@ -77,7 +77,7 @@ func TestFluxoDeCompra(t *testing.T) {
 		t.Fatalf("CPF inválido: %d", resp.StatusCode)
 	}
 	acima := compraValida()
-	acima.Set("quantidade", "3")
+	acima.Set("extras", "3")
 	resp, corpo = comprador.pedir(t, "POST", link, acima)
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Este CPF ainda pode comprar 2.") {
 		t.Fatalf("acima do limite: %d", resp.StatusCode)
@@ -292,5 +292,62 @@ func TestLinkComDiasIniciais(t *testing.T) {
 	f.Set("dia_pagamento", "1")
 	if resp, _ := comprador.pedir(t, "POST", m[0], f); resp.StatusCode != http.StatusOK {
 		t.Fatalf("compra com dia 1: %d", resp.StatusCode)
+	}
+}
+
+func TestLinkDeExtrasPeloPainel(t *testing.T) {
+	a := montar(t)
+	a.entrar(t)
+	evento := eventoAberto(t, a.pool)
+	comprador := ambiente{url: a.url, cliente: &http.Client{}}
+	if resp, _ := comprador.pedir(t, "POST", a.gerarLink(t, evento, ""), compraValida()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("compra: %d", resp.StatusCode)
+	}
+	ctx := context.Background()
+	var venda int64
+	if err := a.pool.QueryRow(ctx, "SELECT id FROM vendas").Scan(&venda); err != nil {
+		t.Fatal(err)
+	}
+	rota := "/vendas/" + strconv.FormatInt(venda, 10) + "/link-de-extras"
+	// Pendente: sem botão, e o pedido direto é recusado.
+	if _, corpo := a.pedir(t, "GET", "/vendas", nil); strings.Contains(corpo, rota) {
+		t.Fatal("botão de extras em venda pendente")
+	}
+	if corpo := a.postar(t, rota, nil); !strings.Contains(corpo, "1º pagamento") {
+		t.Fatal("link de extras de venda pendente sem recusa")
+	}
+	if _, err := a.pool.Exec(ctx, "UPDATE vendas SET status = 'parcelando'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, corpo := a.pedir(t, "GET", "/vendas", nil); !strings.Contains(corpo, rota) {
+		t.Fatal("sem botão de extras")
+	}
+	if corpo := a.postar(t, rota, nil); !strings.Contains(corpo, "Link de extras gerado.") || !strings.Contains(corpo, "Extras de Ana Compradora") {
+		t.Fatal("link de extras fora do detalhe do evento")
+	}
+	var token string
+	if err := a.pool.QueryRow(ctx, "SELECT token::text FROM links_de_compra WHERE venda_pacote_id = $1", venda).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	link := "/comprar/" + token
+	resp, corpo := comprador.pedir(t, "GET", link, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Olá, Ana.") || strings.Contains(corpo, `name="cpf"`) ||
+		!strings.Contains(corpo, `data-pacote="0"`) {
+		t.Fatalf("formulário de extras: %d", resp.StatusCode)
+	}
+	// Limite de 2 extras por comprador; a compra do pacote já levou 1.
+	resp, corpo = comprador.pedir(t, "POST", link, url.Values{"extras": {"2"}, "forma": {"pix_avista"}})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Este CPF ainda pode comprar 1.") {
+		t.Fatalf("acima do limite: %d", resp.StatusCode)
+	}
+	resp, corpo = comprador.pedir(t, "POST", link, url.Values{"extras": {"1"}, "forma": {"pix_avista"}})
+	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Compra recebida") {
+		t.Fatalf("compra de extras: %d", resp.StatusCode)
+	}
+	if _, corpo = a.pedir(t, "GET", "/vendas", nil); !strings.Contains(corpo, "do pacote #"+strconv.FormatInt(venda, 10)) {
+		t.Fatal("venda de extras sem o pacote na lista")
+	}
+	if _, corpo = a.pedir(t, "GET", "/aprovacoes", nil); !strings.Contains(corpo, "só extras, do pacote #") {
+		t.Fatal("venda de extras fora das aprovações")
 	}
 }

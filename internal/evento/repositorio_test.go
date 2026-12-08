@@ -14,7 +14,7 @@ var agora = time.Date(2030, 1, 15, 12, 0, 0, 0, evento.Fuso)
 
 func formulario() evento.Formulario {
 	return evento.Formulario{
-		Nome: "Festa", Data: "2030-06-10T20:00", Local: "Salão", Preco: "1.234,56",
+		Nome: "Festa", Data: "2030-06-10T20:00", Local: "Salão", PrecoPacote: "1.234,56", IngressosNoPacote: "2", PrecoExtra: "50",
 		Capacidade: "200", LimitePorComprador: "4", VendasInicio: "2030-01-01T00:00",
 		VendasFim: "2030-06-10T18:00",
 	}
@@ -45,7 +45,7 @@ func TestCriarObterListarPublicar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Status != evento.Rascunho || *e.PrecoCentavos != 123456 || e.ParaFormulario().Data != "2030-06-10T20:00" {
+	if e.Status != evento.Rascunho || *e.PrecoPacoteCentavos != 123456 || *e.PrecoExtraCentavos != 5000 || e.ParaFormulario().Data != "2030-06-10T20:00" {
 		t.Fatalf("evento salvo errado: %+v", e)
 	}
 	if err := s.Publicar(ctx, id); err != nil {

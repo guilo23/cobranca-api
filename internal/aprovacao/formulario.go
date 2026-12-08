@@ -28,8 +28,19 @@ type Formulario struct {
 	VendaID    int64
 	Evento     evento.Evento
 	Comprador  string
-	Quantidade int
+	Quantidade int // todos os ingressos da venda
 	ValidoAte  time.Time
+	// Na venda do pacote, o 1º titular é o próprio comprador, sem edição
+	// (ADR 0012). Nulo na venda de extras.
+	PrimeiroTitular *Titular
+}
+
+// ADigitar é quantos titulares o comprador digita.
+func (f Formulario) ADigitar() int {
+	if f.PrimeiroTitular != nil {
+		return f.Quantidade - 1
+	}
+	return f.Quantidade
 }
 
 // Titular é o que o comprador digita para cada ingresso.
@@ -46,14 +57,23 @@ func (e Erros) Error() string { return "titulares inválidos" }
 func (s *Servico) AbrirFormulario(ctx context.Context, token string) (Formulario, error) {
 	var f Formulario
 	var eventoID int64
-	err := s.pool.QueryRow(ctx, `SELECT id, evento_id, nome, quantidade, formulario_valido_ate
-		FROM vendas WHERE formulario_token_hash = $1 AND formulario_valido_ate > $2`,
-		hash(token), s.agora()).Scan(&f.VendaID, &eventoID, &f.Comprador, &f.Quantidade, &f.ValidoAte)
+	var tipo venda.Tipo
+	var doComprador Titular
+	err := s.pool.QueryRow(ctx, `SELECT v.id, v.evento_id, v.nome, v.quantidade, v.formulario_valido_ate,
+		v.tipo, c.cpf
+		FROM vendas v JOIN clientes c ON c.id = v.cliente_id
+		WHERE v.formulario_token_hash = $1 AND v.formulario_valido_ate > $2`,
+		hash(token), s.agora()).Scan(&f.VendaID, &eventoID, &f.Comprador, &f.Quantidade, &f.ValidoAte,
+		&tipo, &doComprador.CPF)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Formulario{}, ErrLinkInvalido
 	}
 	if err != nil {
 		return Formulario{}, err
+	}
+	if tipo == venda.TipoPacote {
+		doComprador.Nome = f.Comprador
+		f.PrimeiroTitular = &doComprador
 	}
 	f.Evento, err = s.eventos.Obter(ctx, eventoID)
 	return f, err
@@ -62,7 +82,11 @@ func (s *Servico) AbrirFormulario(ctx context.Context, token string) (Formulario
 // EnviarTitulares grava os titulares, consome o token, cria a cobrança e
 // deixa a venda aguardando pagamento. Devolve o token do link de pagamento
 // da 1ª parcela, cujo e-mail já fica na fila. Com Erros, nada muda e o link do formulário continua valendo.
-func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares []Titular) (linkPagamento string, err error) {
+//
+// titulares são os digitados pelo comprador. Na venda do pacote, o 1º
+// titular é o comprador e não vem na lista; as chaves de Erros seguem a
+// posição na lista digitada.
+func (s *Servico) EnviarTitulares(ctx context.Context, token string, digitados []Titular) (linkPagamento string, err error) {
 	h := hash(token)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var vendaID int64
@@ -79,19 +103,26 @@ func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares [
 		}
 		// Relido com as travas: um envio ou reenvio simultâneo pode ter passado antes.
 		var quantidade int
-		err = tx.QueryRow(ctx, `SELECT quantidade FROM vendas
-			WHERE id = $1 AND formulario_token_hash = $2 AND formulario_valido_ate > $3`,
-			vendaID, h, s.agora()).Scan(&quantidade)
+		var tipo venda.Tipo
+		var comprador Titular
+		err = tx.QueryRow(ctx, `SELECT v.quantidade, v.tipo, v.nome, c.cpf
+			FROM vendas v JOIN clientes c ON c.id = v.cliente_id
+			WHERE v.id = $1 AND v.formulario_token_hash = $2 AND v.formulario_valido_ate > $3`,
+			vendaID, h, s.agora()).Scan(&quantidade, &tipo, &comprador.Nome, &comprador.CPF)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrLinkInvalido
 		}
 		if err != nil {
 			return err
 		}
+		titulares, fixos := digitados, 0
+		if tipo == venda.TipoPacote {
+			titulares, fixos = append([]Titular{comprador}, digitados...), 1
+		}
 
-		limpos, erros := conferir(titulares, quantidade)
+		limpos, erros := conferir(titulares, quantidade, fixos)
 		if len(erros) > 0 {
-			return erros
+			return erros.deslocar(fixos)
 		}
 		cpfs := make([]string, len(limpos))
 		for i, t := range limpos {
@@ -110,7 +141,7 @@ func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares [
 			}
 		}
 		if len(erros) > 0 {
-			return erros
+			return erros.deslocar(fixos)
 		}
 
 		for _, t := range limpos {
@@ -134,11 +165,40 @@ func (s *Servico) EnviarTitulares(ctx context.Context, token string, titulares [
 	return linkPagamento, err
 }
 
-// conferir normaliza nomes e CPFs e valida o que não depende do banco.
-func conferir(titulares []Titular, quantidade int) ([]Titular, Erros) {
+// deslocar passa as chaves da posição na venda para a posição na lista
+// digitada. O erro de um titular fixo (o comprador) vira erro geral.
+func (e Erros) deslocar(fixos int) Erros {
+	if fixos == 0 {
+		return e
+	}
+	novos := Erros{}
+	for chave, msg := range e {
+		campo, pos, ok := strings.Cut(chave, ".")
+		i, err := strconv.Atoi(pos)
+		switch {
+		case !ok || err != nil:
+			novos[chave] = msg
+		case i < fixos && campo == "cpf":
+			novos["geral"] = "O seu CPF já é titular de outro ingresso deste evento. Fale com quem fez a sua venda."
+		case i < fixos:
+			novos["geral"] = "Não foi possível usar os seus dados como titular. Fale com quem fez a sua venda."
+		default:
+			novos[campo+"."+strconv.Itoa(i-fixos)] = msg
+		}
+	}
+	return novos
+}
+
+// conferir normaliza nomes e CPFs e valida o que não depende do banco. Os
+// primeiros `fixos` titulares não são digitados pelo comprador.
+func conferir(titulares []Titular, quantidade, fixos int) ([]Titular, Erros) {
 	erros := Erros{}
 	if len(titulares) != quantidade {
-		erros["geral"] = fmt.Sprintf("Informe os %d titulares.", quantidade)
+		if n := quantidade - fixos; n == 1 {
+			erros["geral"] = "Informe o titular."
+		} else {
+			erros["geral"] = fmt.Sprintf("Informe os %d titulares.", n)
+		}
 		return nil, erros
 	}
 	limpos := make([]Titular, len(titulares))

@@ -1,19 +1,25 @@
 // Mostra o total enquanto o comprador preenche o formulário de compra. É só
-// informativo: o servidor recalcula tudo ao salvar.
+// informativo: o servidor recalcula tudo ao salvar (venda.Precos).
 (function () {
-  const form = document.querySelector('form[data-preco]');
+  const form = document.querySelector('form[data-pacote]');
   if (!form) return;
-  const preco = Number(form.dataset.preco); // centavos
+  const pacote = Number(form.dataset.pacote); // centavos; 0 no link de extras
+  const extra = Number(form.dataset.extra); // centavos
+  const caixa = form.elements.quer_extras; // ausente no link de extras
   const saida = form.querySelector('[data-total]');
   const reais = (c) => 'R$ ' + (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   function atualizar() {
-    const quantidade = parseInt(form.elements.quantidade.value, 10);
-    if (!(quantidade >= 1) || !(preco > 0)) {
+    let extras = 0;
+    if (!caixa || caixa.checked) {
+      extras = parseInt(form.elements.extras.value, 10);
+      if (!(extras >= 1)) extras = caixa ? 0 : NaN;
+    }
+    const total = pacote + extra * extras;
+    if (!(total > 0)) {
       saida.textContent = '';
       return;
     }
-    const total = preco * quantidade;
     let texto = 'Total: ' + reais(total);
     const forma = form.querySelector('input[name=forma]:checked');
     const n = parseInt(form.elements.parcelas.value, 10);

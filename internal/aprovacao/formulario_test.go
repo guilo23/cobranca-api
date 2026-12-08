@@ -3,6 +3,7 @@ package aprovacao_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -33,9 +34,16 @@ func erros(t *testing.T, err error) aprovacao.Erros {
 	return e
 }
 
+var (
+	cpfE = "86288366757"
+	cpfF = "71428793860"
+	cpfG = "34608514300"
+)
+
+// Na venda do pacote, o 1º titular é o comprador: o formulário pede os demais.
 func TestEnviarTitulares(t *testing.T) {
 	a := montar(t)
-	ev := a.evento("A", [3]string{"1", cpfA, "2"})
+	ev := a.evento("A", [3]string{"1", cpfA, "3"})
 	id := a.venda(ev, "1")
 	token := a.aprovar(id)
 	ctx := context.Background()
@@ -44,10 +52,11 @@ func TestEnviarTitulares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.VendaID != id || f.Quantidade != 2 || f.Evento.ID != ev || f.Comprador != "Pessoa 1" {
+	if f.VendaID != id || f.Quantidade != 3 || f.ADigitar() != 2 || f.Evento.ID != ev || f.Comprador != "Pessoa 1" ||
+		f.PrimeiroTitular == nil || *f.PrimeiroTitular != (aprovacao.Titular{Nome: "Pessoa 1", CPF: cpfA}) {
 		t.Fatalf("formulário = %+v", f)
 	}
-	err = a.enviar(ctx, token, titulares("  Ana   Souza ", "529.982.247-25", "Bruno", cpfB))
+	err = a.enviar(ctx, token, titulares("  Ana   Souza ", "111.444.777-35", "Bruno", cpfC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,26 +68,61 @@ func TestEnviarTitulares(t *testing.T) {
 		FROM titulares WHERE venda_id = $1`, id).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got != "Ana Souza:"+cpfA+" Bruno:"+cpfB {
+	if got != "Pessoa 1:"+cpfA+" Ana Souza:"+cpfB+" Bruno:"+cpfC {
 		t.Fatalf("titulares = %s", got)
 	}
 }
 
 func TestTitularesInvalidosNaoConsomemOLink(t *testing.T) {
 	a := montar(t)
-	ev := a.evento("A", [3]string{"1", cpfA, "2"})
+	ev := a.evento("A", [3]string{"1", cpfA, "3"})
 	token := a.aprovar(a.venda(ev, "1"))
 	ctx := context.Background()
 
-	if e := erros(t, a.enviar(ctx, token, titulares("Ana", cpfA))); e["geral"] == "" {
+	if e := erros(t, a.enviar(ctx, token, titulares("Ana", cpfB))); e["geral"] != "Informe os 2 titulares." {
 		t.Fatalf("erros = %v", e)
 	}
 	e := erros(t, a.enviar(ctx, token, titulares(" ", "123", "Bruno", cpfB)))
 	if len(e) != 2 || e["nome.0"] == "" || e["cpf.0"] == "" {
 		t.Fatalf("erros = %v", e)
 	}
-	if err := a.enviar(ctx, token, titulares("Ana", cpfA, "Bruno", cpfB)); err != nil {
+	// O CPF do comprador já é o do 1º ingresso.
+	e = erros(t, a.enviar(ctx, token, titulares("Ana", cpfB, "Outra", cpfA)))
+	if len(e) != 1 || e["cpf.1"] != "CPF repetido neste formulário." {
+		t.Fatalf("erros = %v", e)
+	}
+	if err := a.enviar(ctx, token, titulares("Ana", cpfB, "Bruno", cpfC)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Pacote de um ingresso: nada a digitar. O CPF do comprador já usado como
+// titular em outra venda do evento vira erro geral.
+func TestPrimeiroTitularEOComprador(t *testing.T) {
+	a := montar(t)
+	ev := a.evento("A", [3]string{"1", cpfA, "2"}, [3]string{"2", cpfB, "1"}, [3]string{"3", cpfC, "1"})
+	ctx := context.Background()
+	if err := a.enviar(ctx, a.aprovar(a.venda(ev, "1")), titulares("Bia", cpfB)); err != nil {
+		t.Fatal(err)
+	}
+	dois := a.aprovar(a.venda(ev, "2"))
+	if f, err := a.svc.AbrirFormulario(ctx, dois); err != nil || f.ADigitar() != 0 {
+		t.Fatalf("formulário = %+v, %v", f, err)
+	}
+	e := erros(t, a.enviar(ctx, dois, nil))
+	if len(e) != 1 || e["geral"] != "O seu CPF já é titular de outro ingresso deste evento. Fale com quem fez a sua venda." {
+		t.Fatalf("erros = %v", e)
+	}
+	tres := a.venda(ev, "3")
+	if err := a.enviar(ctx, a.aprovar(tres), nil); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := a.pool.QueryRow(ctx, "SELECT nome || ':' || cpf FROM titulares WHERE venda_id = $1", tres).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "Pessoa 3:"+cpfC {
+		t.Fatalf("titular = %s", got)
 	}
 }
 
@@ -89,12 +133,12 @@ func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 
 	// Usado.
 	usado := a.aprovar(a.venda(ev, "1"))
-	if err := a.enviar(ctx, usado, titulares("Ana", cpfA)); err != nil {
+	if err := a.enviar(ctx, usado, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, err := a.svc.AbrirFormulario(ctx, usado)
 	invalido(t, err)
-	invalido(t, a.enviar(ctx, usado, titulares("Ana", cpfC)))
+	invalido(t, a.enviar(ctx, usado, nil))
 
 	// Expirado: vale até 24h depois.
 	id := a.venda(ev, "2")
@@ -106,10 +150,10 @@ func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 	a.agora = inicio.Add(aprovacao.Validade)
 	_, err = a.svc.AbrirFormulario(ctx, token)
 	invalido(t, err)
-	invalido(t, a.enviar(ctx, token, titulares("Bia", cpfB)))
+	invalido(t, a.enviar(ctx, token, nil))
 
 	// Desconhecido.
-	invalido(t, a.enviar(ctx, "nao-existe", titulares("Bia", cpfB)))
+	invalido(t, a.enviar(ctx, "nao-existe", nil))
 
 	// Reenviar gera token novo e invalida o anterior.
 	novo, err := a.svc.ReenviarFormulario(ctx, id)
@@ -117,8 +161,8 @@ func TestTokenExpiradoOuUsadoRecusado(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.entregar()
-	invalido(t, a.enviar(ctx, token, titulares("Bia", cpfB)))
-	if err := a.enviar(ctx, novo, titulares("Bia", cpfB)); err != nil {
+	invalido(t, a.enviar(ctx, token, nil))
+	if err := a.enviar(ctx, novo, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, err = a.svc.ReenviarFormulario(ctx, id)
@@ -132,7 +176,7 @@ func TestVendaNaoExpiraSozinha(t *testing.T) {
 	semTitulares := a.venda(ev, "1")
 	semPagamento := a.venda(ev, "2")
 	a.aprovar(semTitulares)
-	if err := a.enviar(ctx, a.aprovar(semPagamento), titulares("Bia", cpfB)); err != nil {
+	if err := a.enviar(ctx, a.aprovar(semPagamento), nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -163,7 +207,7 @@ func TestExpirarDesligaOLink(t *testing.T) {
 	if err := a.svc.Expirar(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	invalido(t, a.enviar(ctx, token, titulares("Ana", cpfA)))
+	invalido(t, a.enviar(ctx, token, nil))
 	// Pendente não expira: rejeita-se.
 	ev2 := a.evento("B", [3]string{"1", cpfA, "1"})
 	recusa(t, a.svc.Expirar(ctx, a.venda(ev2, "1")))
@@ -171,7 +215,7 @@ func TestExpirarDesligaOLink(t *testing.T) {
 
 func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 	a := montar(t)
-	ev := a.evento("A", [3]string{"1", cpfA, "2"}, [3]string{"2", cpfB, "1"}, [3]string{"3", cpfC, "1"})
+	ev := a.evento("A", [3]string{"1", cpfA, "3"}, [3]string{"2", cpfB, "2"}, [3]string{"3", cpfC, "2"})
 	ctx := context.Background()
 
 	// No mesmo formulário.
@@ -180,7 +224,7 @@ func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 	if e["cpf.1"] == "" || e["cpf.0"] != "" {
 		t.Fatalf("erros = %v", e)
 	}
-	if err := a.enviar(ctx, um, titulares("Ana", cpfD, "Bruno", cpfA)); err != nil {
+	if err := a.enviar(ctx, um, titulares("Ana", cpfD, "Bruno", cpfE)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -192,7 +236,7 @@ func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 	}
 
 	// Em outro evento o CPF está livre: a reserva é por evento.
-	outro := a.evento("B", [3]string{"1", cpfB, "1"})
+	outro := a.evento("B", [3]string{"1", cpfB, "2"})
 	if err := a.enviar(ctx, a.aprovar(a.venda(outro, "1")), titulares("Ana", cpfD)); err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +253,8 @@ func TestCPFDeTitularRepetidoRecusado(t *testing.T) {
 func TestFormulariosSimultaneosComOMesmoCPF(t *testing.T) {
 	a := montar(t)
 	var linhas [][3]string
-	for _, l := range []string{"1", "2", "3", "4", "5", "6"} {
-		linhas = append(linhas, [3]string{l, cpfA, "1"})
+	for i, c := range []string{cpfA, cpfB, cpfC, cpfE, cpfF, cpfG} {
+		linhas = append(linhas, [3]string{strconv.Itoa(i), c, "2"})
 	}
 	ev := a.evento("A", linhas...)
 	var tokens []string

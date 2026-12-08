@@ -41,7 +41,10 @@ type Venda struct {
 	Evento          string
 	Comprador, CPF  string
 	Email, Telefone string
-	Quantidade      int
+	Quantidade      int // todos os ingressos: pacote e extras
+	Tipo            venda.Tipo
+	VendaPacoteID   *int64 // só na venda de extras
+	Extras          int
 	TotalCentavos   int64
 	Metodo          string
 	Parcelas        *int
@@ -51,6 +54,12 @@ type Venda struct {
 	// Parcelas ainda não quitadas de venda ativa, pelo valor nominal.
 	EmAbertoCentavos int64
 	CriadoEm         time.Time
+}
+
+// PodeGerarExtras diz se a venda é de um pacote com o 1º pagamento feito,
+// que pode receber um link de extras (ADR 0012).
+func (v Venda) PodeGerarExtras() bool {
+	return v.Tipo == venda.TipoPacote && (v.Status == venda.Parcelando || v.Status == venda.Paga)
 }
 
 // Forma descreve a forma de pagamento.
@@ -105,7 +114,8 @@ func (s *Servico) Vendas(ctx context.Context, f Filtro) ([]Venda, error) {
 		onde = "WHERE " + strings.Join(condicoes, " AND ")
 	}
 	linhas, err := s.pool.Query(ctx, `SELECT v.id, v.evento_id, e.nome, v.nome, c.cpf, v.email, v.telefone,
-		v.quantidade, v.valor_total_centavos, v.metodo, v.parcelas, v.status,
+		v.quantidade, v.tipo, v.venda_pacote_id, v.quantidade_extras,
+		v.valor_total_centavos, v.metodo, v.parcelas, v.status,
 		coalesce((SELECT sum(pg.valor_centavos - pg.devolvido_centavos) FROM pagamentos pg
 			JOIN parcelas p ON p.id = pg.parcela_id JOIN cobrancas cb ON cb.id = p.cobranca_id
 			WHERE cb.venda_id = v.id), 0),

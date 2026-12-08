@@ -188,11 +188,14 @@ type Resumo struct {
 	FormularioValido   *time.Time
 	AtualizadoEm       time.Time
 	BloqueioMotivo     *string // entrada bloqueada por devolução
+	Tipo               venda.Tipo
+	Extras             int    // ingressos extras da venda
+	VendaPacoteID      *int64 // só na venda de extras
 }
 
 const consultaResumo = `SELECT v.id, v.evento_id, e.nome, v.nome, c.cpf,
 	v.email, v.telefone, v.quantidade, v.valor_total_centavos, v.metodo, v.parcelas, v.status,
-	v.formulario_valido_ate, v.atualizado_em, v.bloqueio_motivo
+	v.formulario_valido_ate, v.atualizado_em, v.bloqueio_motivo, v.tipo, v.quantidade_extras, v.venda_pacote_id
 	FROM vendas v JOIN eventos e ON e.id = v.evento_id JOIN clientes c ON c.id = v.cliente_id
 	WHERE `
 

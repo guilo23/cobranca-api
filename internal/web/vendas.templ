@@ -6,6 +6,7 @@ import (
 	"github.com/guilo23/cobranca-api/internal/aprovacao"
 	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/venda"
 )
 
 func rotaVenda(id int64, sufixo string) string {
@@ -50,6 +51,13 @@ templ resumoDaVenda(v aprovacao.Resumo) {
 	</p>
 	<p>
 		Venda #{ idTexto(v.ID) } · <a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a> ·
+		if v.Tipo == venda.TipoExtras {
+			só extras, do pacote #{ idTexto(*v.VendaPacoteID) } ·
+		} else if v.Extras > 0 {
+			pacote + { strconv.Itoa(v.Extras) } extras ·
+		} else {
+			pacote ·
+		}
 		{ ingressos(v.Quantidade) } · { dinheiro.Reais(v.ValorTotalCentavos) } · { metodoTexto(v) }
 	</p>
 }
@@ -158,6 +166,9 @@ templ paginaCancelar(v aprovacao.Resumo) {
 				pagamento deixam de valer e os e-mails ainda na fila não saem. O comprador recebe um e-mail avisando
 				o cancelamento, sem o motivo. Pagamentos já feitos não são devolvidos pelo sistema. Não há como desfazer.
 			</p>
+			if v.Tipo == venda.TipoPacote {
+				<p><strong>As vendas de extras ligadas a este pacote também são canceladas.</strong></p>
+			}
 			<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/cancelar")) }>
 				<label>
 					Motivo (fica registrado na venda)
@@ -195,9 +206,15 @@ templ paginaFormulario(token string, t telaTitulares) {
 			} else if len(t.Erros) > 0 {
 				<p class="erro" role="alert">Não foi possível enviar. Confira os campos marcados.</p>
 			}
-			for i := range t.Form.Quantidade {
+			if p := t.Form.PrimeiroTitular; p != nil {
 				<fieldset>
-					<legend>Ingresso { strconv.Itoa(i + 1) }</legend>
+					<legend>Ingresso 1: o seu</legend>
+					<p>{ p.Nome } · CPF { cpfBR(p.CPF) }</p>
+				</fieldset>
+			}
+			for i := range t.Form.ADigitar() {
+				<fieldset>
+					<legend>Ingresso { strconv.Itoa(i + 1 + t.Form.Quantidade - t.Form.ADigitar()) }</legend>
 					<label>
 						Nome completo
 						<input type="text" name="nome" value={ t.valor(i).Nome } required autocomplete="off"/>

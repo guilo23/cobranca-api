@@ -1,9 +1,13 @@
 // Package compra cuida do link de compra e do formulário de compra, por onde
 // o comprador registra a própria venda (ADR 0009).
 //
-// A checagem do limite e das vagas e a criação da venda acontecem na mesma
-// transação, com a linha do evento travada antes (evento.Bloquear). Assim dois
-// envios simultâneos não passam do limite nem da capacidade.
+// O link de compra vende o pacote do evento, com ou sem ingressos extras; o
+// link de extras, preso à venda de um pacote, vende só extras (ADR 0012).
+//
+// A checagem do pacote por CPF, do limite de extras e das vagas e a criação
+// da venda acontecem na mesma transação, com a linha do evento travada antes
+// (evento.Bloquear). Assim dois envios simultâneos não compram dois pacotes nem
+// passam do limite ou da capacidade.
 package compra
 
 import (
@@ -56,10 +60,12 @@ const (
 	PixParcelado Forma = "pix_parcelado"
 )
 
-// Formulario são os textos enviados pelo comprador.
+// Formulario são os textos enviados pelo comprador. No link de extras, só
+// Extras, Forma, Parcelas e DiaPagamento contam: o comprador já é conhecido.
 type Formulario struct {
 	Nome, CPF, Email, Telefone string
-	Quantidade                 string
+	QuerExtras                 bool   // caixa "Quero ingressos extras" (só no pacote)
+	Extras                     string // quantidade de ingressos extras
 	Forma                      Forma
 	Parcelas, DiaPagamento     string
 }
@@ -90,6 +96,9 @@ type Link struct {
 	VendaID      *int64
 	// O comprador deste link também pode escolher os dias 1 a 4 (ADR 0011).
 	PermiteDiasIniciais bool
+	// Só no link de extras: a venda do pacote e o nome do comprador nela.
+	VendaPacoteID *int64
+	Comprador     *string
 }
 
 // DiaMinimo é o primeiro dia de pagamento que o comprador pode escolher,
@@ -100,6 +109,16 @@ const DiaMinimo = 5
 type Abertura struct {
 	Evento    evento.Evento
 	DiaMinimo int // 1 ou DiaMinimo
+	// Link de extras: o formulário pede só os extras e a forma de pagamento.
+	Extras    bool
+	Comprador string // primeiro nome do comprador, só no link de extras
+	pacote    pacote
+}
+
+// pacote é a venda do pacote de um link de extras.
+type pacote struct {
+	vendaID, clienteID int64
+	cpf                string
 }
 
 func diaMinimo(permiteDiasIniciais bool) int {
@@ -158,13 +177,55 @@ func (s *Servico) GerarLink(ctx context.Context, eventoID int64, apelido string,
 	return l, err
 }
 
+// GerarLinkDeExtras cria um link de extras para a venda de um pacote ativo
+// com o 1º pagamento feito (parcelando ou paga). O link fica preso à venda do
+// pacote e, por ela, ao CPF e ao evento.
+func (s *Servico) GerarLinkDeExtras(ctx context.Context, vendaPacoteID int64, permiteDiasIniciais bool) (Link, error) {
+	var l Link
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var eventoID int64
+		err := tx.QueryRow(ctx, "SELECT evento_id FROM vendas WHERE id = $1", vendaPacoteID).Scan(&eventoID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNaoEncontrado
+		} else if err != nil {
+			return err
+		}
+		e, err := evento.Bloquear(ctx, tx, eventoID)
+		if err != nil {
+			return err
+		}
+		var tipo venda.Tipo
+		var st venda.Status
+		if err := tx.QueryRow(ctx, "SELECT tipo, status FROM vendas WHERE id = $1 FOR UPDATE",
+			vendaPacoteID).Scan(&tipo, &st); err != nil {
+			return err
+		}
+		switch {
+		case tipo != venda.TipoPacote:
+			return Recusa("O link de extras é gerado a partir da venda do pacote.")
+		case st != venda.Parcelando && st != venda.Paga:
+			return Recusa(fmt.Sprintf("O link de extras só é gerado para pacote com o 1º pagamento feito (parcelando ou paga); a venda está %s.", st.Texto()))
+		case e.Status != evento.Publicado:
+			return Recusa("Publique o evento antes de gerar links de extras.")
+		case !s.agora().Before(*e.VendasFim):
+			return Recusa("O período de vendas do evento já terminou.")
+		}
+		return tx.QueryRow(ctx, `INSERT INTO links_de_compra (evento_id, valido_ate, permite_dias_iniciais, venda_pacote_id)
+			VALUES ($1, $2, $3, $4) RETURNING `+colunasLink, eventoID, s.agora().Add(Validade),
+			permiteDiasIniciais, vendaPacoteID).Scan(destinoLink(&l)...)
+	})
+	return l, err
+}
+
 const colunasLink = `id, evento_id, token::text, apelido, valido_ate, revogado_em, ultima_recusa,
 	recusado_em, criado_em, (SELECT v.id FROM vendas v WHERE v.link_de_compra_id = links_de_compra.id),
-	permite_dias_iniciais`
+	permite_dias_iniciais, venda_pacote_id,
+	(SELECT v.nome FROM vendas v WHERE v.id = links_de_compra.venda_pacote_id)`
 
 func destinoLink(l *Link) []any {
 	return []any{&l.ID, &l.EventoID, &l.Token, &l.Apelido, &l.ValidoAte, &l.RevogadoEm,
-		&l.UltimaRecusa, &l.RecusadoEm, &l.CriadoEm, &l.VendaID, &l.PermiteDiasIniciais}
+		&l.UltimaRecusa, &l.RecusadoEm, &l.CriadoEm, &l.VendaID, &l.PermiteDiasIniciais,
+		&l.VendaPacoteID, &l.Comprador}
 }
 
 // ListarLinks devolve os links do evento, dos mais novos para os mais antigos.
@@ -221,7 +282,8 @@ func (s *Servico) situacaoDoLink(ctx context.Context, q pgx.Tx, token string, tr
 		return 0, a, err
 	}
 	consulta := `SELECT id, evento_id, valido_ate, revogado_em IS NOT NULL,
-		EXISTS (SELECT 1 FROM vendas WHERE link_de_compra_id = links_de_compra.id), permite_dias_iniciais
+		EXISTS (SELECT 1 FROM vendas WHERE link_de_compra_id = links_de_compra.id), permite_dias_iniciais,
+		venda_pacote_id
 		FROM links_de_compra WHERE token = $1::uuid`
 	if travar {
 		consulta += " FOR UPDATE"
@@ -229,7 +291,9 @@ func (s *Servico) situacaoDoLink(ctx context.Context, q pgx.Tx, token string, tr
 	var eventoID int64
 	var validoAte time.Time
 	var revogado, usado, diasIniciais bool
-	err = q.QueryRow(ctx, consulta, token).Scan(&linkID, &eventoID, &validoAte, &revogado, &usado, &diasIniciais)
+	var vendaPacote *int64
+	err = q.QueryRow(ctx, consulta, token).Scan(&linkID, &eventoID, &validoAte, &revogado, &usado,
+		&diasIniciais, &vendaPacote)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return 0, a, ErrLinkInvalido
@@ -255,7 +319,35 @@ func (s *Servico) situacaoDoLink(ctx context.Context, q pgx.Tx, token string, tr
 	if e.Status != evento.Publicado || agora.Before(*e.VendasInicio) || agora.After(*e.VendasFim) {
 		return 0, a, ErrLinkInvalido
 	}
+	if vendaPacote != nil {
+		if err := lerPacote(ctx, q, *vendaPacote, travar, &a); err != nil {
+			return 0, a, err
+		}
+	}
 	return linkID, a, nil
+}
+
+// lerPacote confere que a venda do pacote do link de extras continua ativa.
+// Com trava, a venda do pacote fica travada (depois do evento e do link): um
+// cancelamento simultâneo espera e cancela também a venda de extras criada.
+func lerPacote(ctx context.Context, q pgx.Tx, vendaID int64, travar bool, a *Abertura) error {
+	consulta := `SELECT v.cliente_id, c.cpf, v.nome, v.status FROM vendas v
+		JOIN clientes c ON c.id = v.cliente_id WHERE v.id = $1`
+	if travar {
+		consulta += " FOR UPDATE OF v"
+	}
+	var nome string
+	var st venda.Status
+	a.pacote.vendaID = vendaID
+	if err := q.QueryRow(ctx, consulta, vendaID).Scan(&a.pacote.clienteID, &a.pacote.cpf, &nome, &st); err != nil {
+		return err
+	}
+	if !st.Ativa() {
+		return ErrLinkInvalido
+	}
+	a.Extras = true
+	a.Comprador, _, _ = strings.Cut(nome, " ")
+	return nil
 }
 
 // Abrir confere o link e devolve o evento e o dia mínimo, para montar o
@@ -273,15 +365,58 @@ func (s *Servico) Abrir(ctx context.Context, token string) (Abertura, error) {
 // pedido é um formulário válido em si mesmo; as regras do evento vêm depois.
 type pedido struct {
 	nome, cpf, email, telefone string
-	quantidade                 int
+	extras                     int
 	metodo                     string
 	parcelas, diaPagamento     *int
 }
 
 var naoDigito = regexp.MustCompile(`\D`)
 
-func interpretar(f Formulario, diaMinimo int) (pedido, Erros) {
+// interpretar lê o formulário. No link de extras (a.Extras), os dados do
+// comprador vêm do pacote e só os extras e a forma de pagamento são lidos.
+func interpretar(f Formulario, a Abertura) (pedido, Erros) {
 	erros := Erros{}
+	inteiro := func(campo, texto string, minimo, maximo int, msg string) *int {
+		n, err := strconv.Atoi(strings.TrimSpace(texto))
+		if err != nil || n < minimo || n > maximo {
+			erros.adicionar(campo, msg)
+			return nil
+		}
+		return &n
+	}
+	var p pedido
+	if a.Extras {
+		p.cpf = a.pacote.cpf
+		if n := inteiro("extras", f.Extras, 1, math.MaxInt32, "Informe quantos ingressos extras, a partir de 1."); n != nil {
+			p.extras = *n
+		}
+	} else {
+		p = interpretarComprador(f, erros)
+		if f.QuerExtras {
+			if n := inteiro("extras", f.Extras, 1, math.MaxInt32, "Informe quantos ingressos extras, a partir de 1."); n != nil {
+				p.extras = *n
+			}
+		}
+	}
+	um := 1
+	switch f.Forma {
+	case Cartao:
+		p.metodo = "cartao"
+	case PixAVista:
+		p.metodo, p.parcelas = "pix", &um
+	case PixParcelado:
+		p.metodo = "pix"
+		p.parcelas = inteiro("parcelas", f.Parcelas, 2, 12, "Escolha de 2 a 12 parcelas.")
+		p.diaPagamento = inteiro("dia_pagamento", f.DiaPagamento, a.DiaMinimo, 31,
+			fmt.Sprintf("Escolha um dia de %d a 31.", a.DiaMinimo))
+	default:
+		erros.adicionar("forma", "Escolha a forma de pagamento.")
+	}
+	return p, erros
+}
+
+// interpretarComprador lê os dados do comprador do formulário do pacote.
+func interpretarComprador(f Formulario, erros Erros) pedido {
 	p := pedido{
 		nome:     strings.Join(strings.Fields(f.Nome), " "),
 		cpf:      cpf.Limpar(f.CPF),
@@ -303,36 +438,12 @@ func interpretar(f Formulario, diaMinimo int) (pedido, Erros) {
 	if n := len(naoDigito.ReplaceAllString(p.telefone, "")); n < 10 || n > 13 || len(p.telefone) > 30 {
 		erros.adicionar("telefone", "Informe o telefone com DDD.")
 	}
-	inteiro := func(campo, texto string, minimo, maximo int, msg string) *int {
-		n, err := strconv.Atoi(strings.TrimSpace(texto))
-		if err != nil || n < minimo || n > maximo {
-			erros.adicionar(campo, msg)
-			return nil
-		}
-		return &n
-	}
-	if q := inteiro("quantidade", f.Quantidade, 1, math.MaxInt32, "Informe quantos ingressos, a partir de 1."); q != nil {
-		p.quantidade = *q
-	}
-	um := 1
-	switch f.Forma {
-	case Cartao:
-		p.metodo = "cartao"
-	case PixAVista:
-		p.metodo, p.parcelas = "pix", &um
-	case PixParcelado:
-		p.metodo = "pix"
-		p.parcelas = inteiro("parcelas", f.Parcelas, 2, 12, "Escolha de 2 a 12 parcelas.")
-		p.diaPagamento = inteiro("dia_pagamento", f.DiaPagamento, diaMinimo, 31,
-			fmt.Sprintf("Escolha um dia de %d a 31.", diaMinimo))
-	default:
-		erros.adicionar("forma", "Escolha a forma de pagamento.")
-	}
-	return p, erros
+	return p
 }
 
-// Comprar cria a venda pendente. Com Erros, nada é criado e o link continua
-// valendo; uma recusa por limite ou vagas fica registrada no link.
+// Comprar cria a venda pendente: do pacote, pelo link de compra, ou só de
+// extras, pelo link de extras. Com Erros, nada é criado e o link continua
+// valendo; uma recusa por pacote, limite ou vagas fica registrada no link.
 func (s *Servico) Comprar(ctx context.Context, token string, f Formulario) (vendaID int64, err error) {
 	var recusa Erros
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -356,14 +467,18 @@ func (s *Servico) Comprar(ctx context.Context, token string, f Formulario) (vend
 			return err
 		}
 		e := a.Evento
-		p, erros := interpretar(f, a.DiaMinimo)
+		precos := e.Precos()
+		if a.Extras {
+			precos = precos.SoExtras()
+		}
+		p, erros := interpretar(f, a)
 		if len(erros) == 0 {
-			erros = conferirValor(p, *e.PrecoCentavos)
+			erros = conferirValor(p, precos)
 		}
 		if len(erros) > 0 {
 			return erros
 		}
-		if recusa, err = conferirVagas(ctx, tx, e, p); err != nil {
+		if recusa, err = conferirVagas(ctx, tx, e, a, precos, p); err != nil {
 			return err
 		}
 		if recusa != nil {
@@ -371,7 +486,7 @@ func (s *Servico) Comprar(ctx context.Context, token string, f Formulario) (vend
 				linkID, recusa["geral"], s.agora())
 			return err
 		}
-		vendaID, err = criarVenda(ctx, tx, e, linkID, p)
+		vendaID, err = criarVenda(ctx, tx, e.ID, linkID, a, precos, p)
 		return err
 	})
 	if err == nil && recusa != nil {
@@ -380,36 +495,63 @@ func (s *Servico) Comprar(ctx context.Context, token string, f Formulario) (vend
 	return vendaID, err
 }
 
-func conferirValor(p pedido, preco int64) Erros {
-	if int64(p.quantidade) > math.MaxInt64/preco {
-		return Erros{"quantidade": "Quantidade grande demais."}
+func conferirValor(p pedido, precos venda.Precos) Erros {
+	total, err := precos.Total(p.extras)
+	if err != nil {
+		return Erros{"extras": "Quantidade grande demais."}
 	}
-	if p.parcelas != nil && preco*int64(p.quantidade)/int64(*p.parcelas) < minimoPorParcela {
+	if p.parcelas != nil && total/int64(*p.parcelas) < minimoPorParcela {
 		return Erros{"parcelas": "Cada parcela precisa ser de pelo menos " + dinheiro.Reais(minimoPorParcela) + "."}
 	}
 	return nil
 }
 
-// conferirVagas aplica o limite por comprador e a capacidade. A mensagem não
-// revela nada de outras vendas além do número que ainda cabe.
-func conferirVagas(ctx context.Context, tx pgx.Tx, e evento.Evento, p pedido) (Erros, error) {
-	doCPF, err := venda.OcupadasPorCPF(ctx, tx, e.ID, p.cpf, 0)
-	if err != nil {
-		return nil, err
+// MsgJaTemPacote recusa o segundo pacote do mesmo CPF no evento.
+const MsgJaTemPacote = "Este CPF já tem o pacote deste evento. Para comprar ingressos extras, fale com quem enviou o link."
+
+// conferirVagas aplica o pacote único por CPF, o limite de extras e a
+// capacidade. A mensagem não revela nada de outras vendas além do número que
+// ainda cabe (e, no pacote, que o CPF já tem um: ADR 0012).
+func conferirVagas(ctx context.Context, tx pgx.Tx, e evento.Evento, a Abertura, precos venda.Precos, p pedido) (Erros, error) {
+	if !a.Extras {
+		tem, err := venda.TemPacote(ctx, tx, e.ID, p.cpf)
+		if err != nil {
+			return nil, err
+		}
+		if tem {
+			return Erros{"geral": MsgJaTemPacote}, nil
+		}
+	}
+	var motivos []string
+	if p.extras > 0 {
+		doCPF, err := venda.ExtrasPorCPF(ctx, tx, e.ID, p.cpf)
+		if err != nil {
+			return nil, err
+		}
+		if resta := max(*e.LimitePorComprador-doCPF, 0); p.extras > resta {
+			motivos = append(motivos, fmt.Sprintf(
+				"O limite é de %d ingressos extras por comprador. Este CPF ainda pode comprar %d.",
+				*e.LimitePorComprador, resta))
+		}
 	}
 	ocupadas, err := venda.Ocupadas(ctx, tx, e.ID)
 	if err != nil {
 		return nil, err
 	}
-	var motivos []string
-	if resta := max(*e.LimitePorComprador-doCPF, 0); p.quantidade > resta {
-		motivos = append(motivos, fmt.Sprintf(
-			"O limite é de %d ingressos por comprador. Este CPF ainda pode comprar %d.", *e.LimitePorComprador, resta))
-	}
-	if livres := max(*e.Capacidade-ocupadas, 0); p.quantidade > livres {
-		if livres == 0 {
+	if livres := max(*e.Capacidade-ocupadas, 0); precos.Ingressos(p.extras) > livres {
+		switch {
+		case livres == 0:
 			motivos = append(motivos, "Os ingressos deste evento esgotaram.")
-		} else {
+		case !a.Extras && livres < precos.IngressosNoPacote:
+			motivos = append(motivos, fmt.Sprintf(
+				"Restam apenas %d ingressos para este evento, menos que os %d do pacote.", livres, precos.IngressosNoPacote))
+		case !a.Extras && livres == precos.IngressosNoPacote:
+			motivos = append(motivos, fmt.Sprintf(
+				"Restam apenas %d ingressos para este evento: só o pacote, sem extras.", livres))
+		case !a.Extras:
+			motivos = append(motivos, fmt.Sprintf(
+				"Restam apenas %d ingressos para este evento: o pacote e até %d extras.", livres, livres-precos.IngressosNoPacote))
+		default:
 			motivos = append(motivos, fmt.Sprintf("Restam apenas %d ingressos para este evento.", livres))
 		}
 	}
@@ -419,19 +561,33 @@ func conferirVagas(ctx context.Context, tx pgx.Tx, e evento.Evento, p pedido) (E
 	return Erros{"geral": strings.Join(motivos, " ")}, nil
 }
 
-func criarVenda(ctx context.Context, tx pgx.Tx, e evento.Evento, linkID int64, p pedido) (id int64, err error) {
-	var cliente int64
-	if err := tx.QueryRow(ctx, `INSERT INTO clientes (cpf, nome, email, telefone) VALUES ($1, $2, $3, $4)
+// criarVenda grava a venda com a cópia dos preços. Na venda de extras, o
+// comprador é o do pacote, com o e-mail e o telefone mais recentes do cliente.
+func criarVenda(ctx context.Context, tx pgx.Tx, eventoID, linkID int64, a Abertura, precos venda.Precos, p pedido) (id int64, err error) {
+	tipo, cliente := venda.TipoPacote, int64(0)
+	var vendaPacote *int64
+	if a.Extras {
+		tipo, cliente, vendaPacote = venda.TipoExtras, a.pacote.clienteID, &a.pacote.vendaID
+		if err := tx.QueryRow(ctx, "SELECT nome, email, telefone FROM clientes WHERE id = $1",
+			cliente).Scan(&p.nome, &p.email, &p.telefone); err != nil {
+			return 0, err
+		}
+	} else if err := tx.QueryRow(ctx, `INSERT INTO clientes (cpf, nome, email, telefone) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (cpf) DO UPDATE SET nome = excluded.nome, email = excluded.email,
 			telefone = excluded.telefone, atualizado_em = now()
 		RETURNING id`, p.cpf, p.nome, p.email, p.telefone).Scan(&cliente); err != nil {
 		return 0, err
 	}
-	preco := *e.PrecoCentavos
+	total, err := precos.Total(p.extras)
+	if err != nil {
+		return 0, err
+	}
 	err = tx.QueryRow(ctx, `INSERT INTO vendas (evento_id, link_de_compra_id, cliente_id, nome, email, telefone,
-		quantidade, preco_unitario_centavos, valor_total_centavos, metodo, parcelas, dia_pagamento)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
-		e.ID, linkID, cliente, p.nome, p.email, p.telefone, p.quantidade, preco,
-		preco*int64(p.quantidade), p.metodo, p.parcelas, p.diaPagamento).Scan(&id)
+		tipo, venda_pacote_id, preco_pacote_centavos, ingressos_no_pacote, preco_extra_centavos,
+		quantidade_extras, quantidade, valor_total_centavos, metodo, parcelas, dia_pagamento)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
+		eventoID, linkID, cliente, p.nome, p.email, p.telefone, tipo, vendaPacote, precos.Pacote,
+		precos.IngressosNoPacote, precos.Extra, p.extras, precos.Ingressos(p.extras), total,
+		p.metodo, p.parcelas, p.diaPagamento).Scan(&id)
 	return id, err
 }

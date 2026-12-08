@@ -5,15 +5,31 @@ Venda de ingressos combinada no WhatsApp e registrada pelo próprio comprador nu
 ## Language
 
 **Venda**:
-Compra de uma quantidade de ingressos de um único evento por um comprador.
+Compra feita por um comprador num único evento: do pacote, com ou sem ingressos extras, ou só de ingressos extras, ligada a uma venda de pacote ativa do mesmo comprador.
 _Avoid_: Pedido, solicitação
 
+**Pacote**:
+O que se compra num evento por um preço fixo: o ingresso do comprador mais os brindes. Um evento tem um pacote; um CPF tem no máximo um pacote ativo por evento.
+_Avoid_: Kit, combo, ingresso (para o conjunto)
+
+**Brinde**:
+Ingresso incluído no pacote além do ingresso do comprador, sem preço próprio. Precisa de titular como qualquer ingresso e conta na capacidade, mas não no limite por comprador.
+_Avoid_: Cortesia, ingresso grátis
+
+**Ingresso extra**:
+Ingresso comprado por unidade, além do pacote, por quem tem o pacote ativo no evento. É o único que conta no limite por comprador.
+_Avoid_: Ingresso avulso, adicional
+
+**Link de extras**:
+Link de uso único, gerado pelo admin para o comprador de um pacote ativo, que abre o formulário de compra só de ingressos extras, já preso ao CPF, ao evento e à venda do pacote.
+_Avoid_: Link de compra (que é do pacote), link adicional
+
 **Link de compra**:
-Endereço de uso único, gerado pelo admin para um evento e enviado ao comprador pelo WhatsApp, que abre o formulário de compra. Usado com sucesso, vira uma venda pendente.
+Endereço de uso único, gerado pelo admin para um evento e enviado ao comprador pelo WhatsApp, que abre o formulário de compra do pacote. Usado com sucesso, vira uma venda pendente.
 _Avoid_: Convite, link de venda, link do formulário (ambíguo com o formulário dos titulares)
 
 **Formulário de compra**:
-Página pública em que o comprador informa os próprios dados, a quantidade e a forma de pagamento. Não confundir com o formulário dos titulares, enviado depois da aprovação.
+Página pública em que o comprador informa os próprios dados, se quer ingressos extras e a forma de pagamento. Não confundir com o formulário dos titulares, enviado depois da aprovação.
 _Avoid_: Cadastro, pedido
 
 **Comprador**:

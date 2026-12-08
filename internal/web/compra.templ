@@ -49,84 +49,138 @@ templ opcaoForma(valor compra.Forma, rotulo string, atual compra.Forma) {
 	</label>
 }
 
+// incluiTexto descreve o que o pacote inclui.
+func incluiTexto(e evento.Evento) string {
+	if e.IngressosNoPacote == nil {
+		return ""
+	}
+	switch brindes := *e.IngressosNoPacote - 1; brindes {
+	case 0:
+		return "o seu ingresso"
+	case 1:
+		return "o seu ingresso e 1 ingresso de brinde"
+	default:
+		return "o seu ingresso e " + strconv.Itoa(brindes) + " ingressos de brinde"
+	}
+}
+
+templ cabecalhoDaCompra(t telaDeCompra) {
+	<h1>{ t.Evento.Nome }</h1>
+	<p>{ dataBR(t.Evento) } · { t.Evento.Local }</p>
+	if t.Evento.Descricao != "" {
+		<p>{ t.Evento.Descricao }</p>
+	}
+}
+
+templ errosDaCompra(erros compra.Erros) {
+	if erros["geral"] != "" {
+		<p class="erro alerta" role="alert">{ erros["geral"] }</p>
+	} else if len(erros) > 0 {
+		<p class="erro alerta" role="alert">Não foi possível enviar. Confira os campos marcados.</p>
+	}
+}
+
+templ campoExtras(t telaDeCompra) {
+	<label>
+		Quantidade de ingressos extras
+		<input type="number" name="extras" value={ t.Form.Extras } min="1" max={ limiteTexto(t.Evento) }/>
+		<small>{ reaisOuTraco(t.Evento.PrecoExtraCentavos) } cada, até { limiteTexto(t.Evento) } por comprador, somando todas as compras neste evento.</small>
+		@erroDaCompra("extras", t.Erros)
+	</label>
+}
+
+templ camposDePagamento(t telaDeCompra) {
+	<fieldset>
+		<legend>Forma de pagamento</legend>
+		@opcaoForma(compra.Cartao, "Cartão de crédito", t.Form.Forma)
+		@opcaoForma(compra.PixAVista, "Pix à vista", t.Form.Forma)
+		@opcaoForma(compra.PixParcelado, "Pix parcelado", t.Form.Forma)
+		@erroDaCompra("forma", t.Erros)
+		<p class="so-cartao"><small>No cartão, você escolhe as parcelas na página de pagamento, depois da aprovação.</small></p>
+		<div class="parcelado">
+			<label>
+				Número de parcelas
+				<select name="parcelas">
+					for n := 2; n <= 12; n++ {
+						<option value={ strconv.Itoa(n) } selected?={ t.Form.Parcelas == strconv.Itoa(n) }>{ strconv.Itoa(n) }x</option>
+					}
+				</select>
+				@erroDaCompra("parcelas", t.Erros)
+			</label>
+			<label>
+				Dia de pagamento das parcelas
+				<select name="dia_pagamento">
+					<option value="">Escolha</option>
+					for d := t.DiaMinimo; d <= 31; d++ {
+						<option value={ strconv.Itoa(d) } selected?={ t.Form.DiaPagamento == strconv.Itoa(d) }>{ strconv.Itoa(d) }</option>
+					}
+				</select>
+				<small>A 1ª parcela é paga logo após o envio dos titulares; as demais vencem nesse dia, a partir do mês seguinte ao do 1º pagamento (ou do outro, se a 2ª ficasse a menos de 15 dias dele). Nos dias 29 a 31, em meses mais curtos, vale o último dia do mês.</small>
+				@erroDaCompra("dia_pagamento", t.Erros)
+			</label>
+		</div>
+	</fieldset>
+	<p class="total" data-total aria-live="polite"></p>
+}
+
+// paginaCompra é o formulário do link de compra (pacote, com ou sem extras)
+// ou do link de extras (só extras).
 templ paginaCompra(t telaDeCompra) {
 	@publica("Compra de ingressos") {
-		<form class="cartao compra" method="post" action={ templ.SafeURL("/comprar/" + t.Token) } data-preco={ centavosTexto(t.Evento.PrecoCentavos) }>
-			<h1>{ t.Evento.Nome }</h1>
-			<p>{ dataBR(t.Evento) } · { t.Evento.Local }</p>
-			if t.Evento.Descricao != "" {
-				<p>{ t.Evento.Descricao }</p>
-			}
-			<p>
-				Ingresso: <strong>{ precoBR(t.Evento) }</strong> · até { limiteTexto(t.Evento) } por comprador.
-			</p>
-			if t.Erros["geral"] != "" {
-				<p class="erro alerta" role="alert">{ t.Erros["geral"] }</p>
-			} else if len(t.Erros) > 0 {
-				<p class="erro alerta" role="alert">Não foi possível enviar. Confira os campos marcados.</p>
-			}
-			<label>
-				Seu nome completo
-				<input type="text" name="nome" value={ t.Form.Nome } required maxlength="200" autocomplete="name"/>
-				@erroDaCompra("nome", t.Erros)
-			</label>
-			<label>
-				CPF
-				<input type="text" name="cpf" value={ t.Form.CPF } required inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"/>
-				@erroDaCompra("cpf", t.Erros)
-			</label>
-			<label>
-				E-mail
-				<input type="email" name="email" value={ t.Form.Email } required maxlength="200" autocomplete="email"/>
-				<small>É por ele que chegam o formulário dos titulares, os links de pagamento e os ingressos.</small>
-				@erroDaCompra("email", t.Erros)
-			</label>
-			<label>
-				Telefone com DDD
-				<input type="tel" name="telefone" value={ t.Form.Telefone } required maxlength="30" placeholder="(11) 99999-0000" autocomplete="tel"/>
-				@erroDaCompra("telefone", t.Erros)
-			</label>
-			<label>
-				Quantidade de ingressos
-				<input type="number" name="quantidade" value={ t.Form.Quantidade } required min="1" max={ limiteTexto(t.Evento) }/>
-				@erroDaCompra("quantidade", t.Erros)
-			</label>
-			<fieldset>
-				<legend>Forma de pagamento</legend>
-				@opcaoForma(compra.Cartao, "Cartão de crédito", t.Form.Forma)
-				@opcaoForma(compra.PixAVista, "Pix à vista", t.Form.Forma)
-				@opcaoForma(compra.PixParcelado, "Pix parcelado", t.Form.Forma)
-				@erroDaCompra("forma", t.Erros)
-				<p class="so-cartao"><small>No cartão, você escolhe as parcelas na página de pagamento, depois da aprovação.</small></p>
-				<div class="parcelado">
-					<label>
-						Número de parcelas
-						<select name="parcelas">
-							for n := 2; n <= 12; n++ {
-								<option value={ strconv.Itoa(n) } selected?={ t.Form.Parcelas == strconv.Itoa(n) }>{ strconv.Itoa(n) }x</option>
-							}
-						</select>
-						@erroDaCompra("parcelas", t.Erros)
-					</label>
-					<label>
-						Dia de pagamento das parcelas
-						<select name="dia_pagamento">
-							<option value="">Escolha</option>
-							for d := t.DiaMinimo; d <= 31; d++ {
-								<option value={ strconv.Itoa(d) } selected?={ t.Form.DiaPagamento == strconv.Itoa(d) }>{ strconv.Itoa(d) }</option>
-							}
-						</select>
-						<small>A 1ª parcela é paga logo após o envio dos titulares; as demais vencem nesse dia, a partir do mês seguinte ao do 1º pagamento (ou do outro, se a 2ª ficasse a menos de 15 dias dele). Nos dias 29 a 31, em meses mais curtos, vale o último dia do mês.</small>
-						@erroDaCompra("dia_pagamento", t.Erros)
-					</label>
+		<form class="cartao compra" method="post" action={ templ.SafeURL("/comprar/" + t.Token) } data-pacote={ pacoteDoScript(t) } data-extra={ centavosTexto(t.Evento.PrecoExtraCentavos) }>
+			@cabecalhoDaCompra(t)
+			if t.Extras {
+				<p>Olá, { t.Comprador }. Aqui você compra ingressos extras para este evento, além do seu pacote.</p>
+				@errosDaCompra(t.Erros)
+				@campoExtras(t)
+			} else {
+				<p>
+					Pacote: <strong>{ reaisOuTraco(t.Evento.PrecoPacoteCentavos) }</strong>, com { incluiTexto(t.Evento) }. Cada ingresso tem um titular, com nome e CPF.
+				</p>
+				@errosDaCompra(t.Erros)
+				<label>
+					Seu nome completo
+					<input type="text" name="nome" value={ t.Form.Nome } required maxlength="200" autocomplete="name"/>
+					@erroDaCompra("nome", t.Erros)
+				</label>
+				<label>
+					CPF
+					<input type="text" name="cpf" value={ t.Form.CPF } required inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"/>
+					@erroDaCompra("cpf", t.Erros)
+				</label>
+				<label>
+					E-mail
+					<input type="email" name="email" value={ t.Form.Email } required maxlength="200" autocomplete="email"/>
+					<small>É por ele que chegam o formulário dos titulares, os links de pagamento e os ingressos.</small>
+					@erroDaCompra("email", t.Erros)
+				</label>
+				<label>
+					Telefone com DDD
+					<input type="tel" name="telefone" value={ t.Form.Telefone } required maxlength="30" placeholder="(11) 99999-0000" autocomplete="tel"/>
+					@erroDaCompra("telefone", t.Erros)
+				</label>
+				<label class="opcao">
+					<input type="checkbox" name="quer_extras" value="sim" checked?={ t.Form.QuerExtras }/>
+					Quero ingressos extras ({ reaisOuTraco(t.Evento.PrecoExtraCentavos) } cada)
+				</label>
+				<div class="extras">
+					@campoExtras(t)
 				</div>
-			</fieldset>
-			<p class="total" data-total aria-live="polite"></p>
+			}
+			@camposDePagamento(t)
 			<button type="submit">Enviar compra</button>
 			<p><small>Sua compra passa por aprovação. Depois, você recebe por e-mail o formulário para informar o nome e o CPF de quem vai usar cada ingresso.</small></p>
 		</form>
 		<script src="/static/compra.js" defer></script>
 	}
+}
+
+// pacoteDoScript é o preço do pacote para o cálculo na tela: zero no link de extras.
+func pacoteDoScript(t telaDeCompra) string {
+	if t.Extras {
+		return "0"
+	}
+	return centavosTexto(t.Evento.PrecoPacoteCentavos)
 }
 
 templ paginaCompraRecebida() {
@@ -176,7 +230,7 @@ templ quadroLinks(e evento.Evento, t telaLinks) {
 				<label><input type="checkbox" name="dias_iniciais" value="sim"/> Permitir dias de pagamento 1 a 4</label>
 				<button type="submit">Gerar link de compra</button>
 			</form>
-			<p><small>Cada link vale por { strconv.Itoa(int(compra.Validade.Hours())) } horas e gera uma única venda.</small></p>
+			<p><small>Cada link vale por { strconv.Itoa(int(compra.Validade.Hours())) } horas e gera uma única venda. Os links de extras são gerados na lista de vendas e aparecem aqui.</small></p>
 		} else {
 			<p>Publique o evento para gerar links de compra.</p>
 		}
@@ -189,7 +243,13 @@ templ quadroLinks(e evento.Evento, t telaLinks) {
 					for _, l := range t.Links {
 						<tr>
 							<td>
-								{ l.Apelido }
+								if l.Comprador != nil {
+									Extras de { *l.Comprador }
+									<br/>
+									<small>pacote #{ idTexto(*l.VendaPacoteID) }</small>
+								} else {
+									{ l.Apelido }
+								}
 								if l.PermiteDiasIniciais {
 									<br/>
 									<small>permite dias 1 a 4</small>
@@ -283,7 +343,7 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 				</p>
 				<table>
 					<thead>
-						<tr><th>#</th><th>Comprador</th><th>Evento</th><th>Qtd.</th><th>Total</th><th>Forma</th><th>Status</th><th>Pago</th><th>Em aberto</th><th>Criada</th><th></th></tr>
+						<tr><th>#</th><th>Comprador</th><th>Evento</th><th>Tipo</th><th>Ingressos</th><th>Total</th><th>Forma</th><th>Status</th><th>Pago</th><th>Em aberto</th><th>Criada</th><th></th></tr>
 					</thead>
 					<tbody>
 						for _, v := range vendas {
@@ -293,9 +353,28 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 									{ v.Comprador }
 									<br/>
 									<small>{ cpfBR(v.CPF) } · { v.Email } · { v.Telefone }</small>
+									if v.PodeGerarExtras() {
+										<form class="linha" method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/link-de-extras")) }>
+											<button type="submit">Link de extras</button>
+											<label><input type="checkbox" name="dias_iniciais" value="sim"/> <small>dias 1 a 4</small></label>
+										</form>
+									}
 								</td>
 								<td><a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a></td>
-								<td>{ strconv.Itoa(v.Quantidade) }</td>
+								<td>
+									{ v.Tipo.Texto() }
+									if v.VendaPacoteID != nil {
+										<br/>
+										<small>do pacote #{ idTexto(*v.VendaPacoteID) }</small>
+									}
+								</td>
+								<td>
+									{ strconv.Itoa(v.Quantidade) }
+									if v.Extras > 0 {
+										<br/>
+										<small>{ strconv.Itoa(v.Extras) } extras</small>
+									}
+								</td>
 								<td>{ dinheiro.Reais(v.TotalCentavos) }</td>
 								<td>{ v.Forma() }</td>
 								<td><span class={ "selo", string(v.Status) }>{ v.Status.Texto() }</span></td>

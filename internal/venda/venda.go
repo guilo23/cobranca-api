@@ -47,7 +47,8 @@ type Consulta interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Ocupadas soma os ingressos das vendas ativas do evento.
+// Ocupadas soma todos os ingressos das vendas ativas do evento: do comprador,
+// brindes e extras. É o que conta na capacidade.
 //
 // Para decidir se cabe mais uma, chame dentro de uma transação que já tenha
 // bloqueado a linha do evento.
@@ -57,12 +58,22 @@ func Ocupadas(ctx context.Context, q Consulta, eventoID int64) (n int, err error
 	return n, err
 }
 
-// OcupadasPorCPF faz a mesma soma só para um comprador, ignorando a venda `fora`.
-func OcupadasPorCPF(ctx context.Context, q Consulta, eventoID int64, cpf string, fora int64) (n int, err error) {
-	err = q.QueryRow(ctx, `SELECT coalesce(sum(v.quantidade), 0) FROM vendas v
+// ExtrasPorCPF soma os ingressos extras das vendas ativas do comprador no
+// evento, de pacote e de extras: só eles contam no limite por comprador.
+// Chame com a linha do evento bloqueada.
+func ExtrasPorCPF(ctx context.Context, q Consulta, eventoID int64, cpf string) (n int, err error) {
+	err = q.QueryRow(ctx, `SELECT coalesce(sum(v.quantidade_extras), 0) FROM vendas v
 		JOIN clientes c ON c.id = v.cliente_id
-		WHERE v.evento_id = $1 AND c.cpf = $2 AND v.id <> $3 AND v.`+ativas, eventoID, cpf, fora).Scan(&n)
+		WHERE v.evento_id = $1 AND c.cpf = $2 AND v.`+ativas, eventoID, cpf).Scan(&n)
 	return n, err
+}
+
+// TemPacote diz se o comprador já tem um pacote ativo no evento. Chame com a
+// linha do evento bloqueada.
+func TemPacote(ctx context.Context, q Consulta, eventoID int64, cpf string) (tem bool, err error) {
+	err = q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vendas v JOIN clientes c ON c.id = v.cliente_id
+		WHERE v.evento_id = $1 AND c.cpf = $2 AND v.tipo = 'pacote' AND v.`+ativas+`)`, eventoID, cpf).Scan(&tem)
+	return tem, err
 }
 
 // TitularesEmUso devolve, dentre os CPFs, os que já são titulares de outra

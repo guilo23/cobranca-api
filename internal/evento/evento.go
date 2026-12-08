@@ -2,12 +2,14 @@
 package evento
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // garante o fuso mesmo em imagens sem zoneinfo
 
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/venda"
 )
 
 // Fuso é o fuso de todas as datas do sistema.
@@ -31,13 +33,17 @@ const (
 
 // Evento é o evento salvo. Ponteiros nulos são campos ainda não preenchidos.
 type Evento struct {
-	ID                 int64
-	Nome               string
-	Descricao          string
-	Data               *time.Time
-	Local              string
-	PrecoCentavos      *int64
-	Capacidade         *int
+	ID        int64
+	Nome      string
+	Descricao string
+	Data      *time.Time
+	Local     string
+	// Pacote (ADR 0012): preço fixo com o ingresso do comprador e os brindes.
+	PrecoPacoteCentavos *int64
+	IngressosNoPacote   *int
+	PrecoExtraCentavos  *int64
+	Capacidade          *int
+	// Limite de ingressos extras por CPF no evento; o pacote não conta.
 	LimitePorComprador *int
 	VendasInicio       *time.Time
 	VendasFim          *time.Time
@@ -46,8 +52,10 @@ type Evento struct {
 
 // Formulario são os textos digitados na tela.
 type Formulario struct {
-	Nome, Descricao, Data, Local, Preco, Capacidade string
-	LimitePorComprador, VendasInicio, VendasFim     string
+	Nome, Descricao, Data, Local               string
+	PrecoPacote, IngressosNoPacote, PrecoExtra string
+	Capacidade, LimitePorComprador             string
+	VendasInicio, VendasFim                    string
 }
 
 // Erros associa o nome do campo à mensagem. Implementa error.
@@ -90,17 +98,23 @@ func Interpretar(f Formulario) (Evento, Erros) {
 	e.VendasInicio = data("vendas_inicio", f.VendasInicio)
 	e.VendasFim = data("vendas_fim", f.VendasFim)
 
-	if texto := strings.TrimSpace(f.Preco); texto != "" {
+	preco := func(campo, texto string) *int64 {
+		if texto = strings.TrimSpace(texto); texto == "" {
+			return nil
+		}
 		c, err := dinheiro.Interpretar(texto)
 		switch {
 		case err != nil:
-			erros.adicionar("preco", "Use o formato 1.234,56.")
+			erros.adicionar(campo, "Use o formato 1.234,56.")
 		case c <= 0:
-			erros.adicionar("preco", "O preço precisa ser maior que zero.")
+			erros.adicionar(campo, "O preço precisa ser maior que zero.")
 		default:
-			e.PrecoCentavos = &c
+			return &c
 		}
+		return nil
 	}
+	e.PrecoPacoteCentavos = preco("preco_pacote", f.PrecoPacote)
+	e.PrecoExtraCentavos = preco("preco_extra", f.PrecoExtra)
 
 	inteiro := func(campo, texto string) *int {
 		if texto = strings.TrimSpace(texto); texto == "" {
@@ -114,11 +128,19 @@ func Interpretar(f Formulario) (Evento, Erros) {
 		v := int(n)
 		return &v
 	}
+	e.IngressosNoPacote = inteiro("ingressos_no_pacote", f.IngressosNoPacote)
 	e.Capacidade = inteiro("capacidade", f.Capacidade)
 	e.LimitePorComprador = inteiro("limite_por_comprador", f.LimitePorComprador)
 
-	if e.Capacidade != nil && e.LimitePorComprador != nil && *e.LimitePorComprador > *e.Capacidade {
-		erros.adicionar("limite_por_comprador", "O limite não pode passar da capacidade.")
+	if e.Capacidade != nil && e.IngressosNoPacote != nil {
+		livres := *e.Capacidade - *e.IngressosNoPacote
+		switch {
+		case livres < 1:
+			erros.adicionar("capacidade", "A capacidade precisa ser maior que os ingressos do pacote.")
+		case e.LimitePorComprador != nil && *e.LimitePorComprador > livres:
+			erros.adicionar("limite_por_comprador", fmt.Sprintf(
+				"O limite de extras não pode passar da capacidade menos os ingressos do pacote (%d).", livres))
+		}
 	}
 	if e.VendasInicio != nil && e.VendasFim != nil && !e.VendasInicio.Before(*e.VendasFim) {
 		erros.adicionar("vendas_fim", "O fim das vendas precisa ser depois do início.")
@@ -140,7 +162,9 @@ func (e Evento) Pendencias() Erros {
 	exigir(e.Nome == "", "nome")
 	exigir(e.Data == nil, "data")
 	exigir(e.Local == "", "local")
-	exigir(e.PrecoCentavos == nil, "preco")
+	exigir(e.PrecoPacoteCentavos == nil, "preco_pacote")
+	exigir(e.IngressosNoPacote == nil, "ingressos_no_pacote")
+	exigir(e.PrecoExtraCentavos == nil, "preco_extra")
 	exigir(e.Capacidade == nil, "capacidade")
 	exigir(e.LimitePorComprador == nil, "limite_por_comprador")
 	exigir(e.VendasInicio == nil, "vendas_inicio")
@@ -168,9 +192,20 @@ func (e Evento) ParaFormulario() Formulario {
 		Nome: e.Nome, Descricao: e.Descricao, Local: e.Local,
 		Data: data(e.Data), VendasInicio: data(e.VendasInicio), VendasFim: data(e.VendasFim),
 		Capacidade: inteiro(e.Capacidade), LimitePorComprador: inteiro(e.LimitePorComprador),
+		IngressosNoPacote: inteiro(e.IngressosNoPacote),
 	}
-	if e.PrecoCentavos != nil {
-		f.Preco = dinheiro.Texto(*e.PrecoCentavos)
+	if e.PrecoPacoteCentavos != nil {
+		f.PrecoPacote = dinheiro.Texto(*e.PrecoPacoteCentavos)
+	}
+	if e.PrecoExtraCentavos != nil {
+		f.PrecoExtra = dinheiro.Texto(*e.PrecoExtraCentavos)
 	}
 	return f
+}
+
+// Precos são os preços do pacote e do extra, para copiar na venda. Só para
+// evento publicado (completo).
+func (e Evento) Precos() venda.Precos {
+	return venda.Precos{Pacote: *e.PrecoPacoteCentavos, IngressosNoPacote: *e.IngressosNoPacote,
+		Extra: *e.PrecoExtraCentavos}
 }

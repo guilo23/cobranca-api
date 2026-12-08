@@ -34,9 +34,9 @@ func montar(t *testing.T) *ambiente {
 	t.Helper()
 	a := &ambiente{t: t, pool: testebanco.Migrado(t), pb: falso.Novo(), agora: inicio}
 	a.svc = cobranca.Novo(a.pool, a.pb, a.relogio, "https://cobranca.exemplo")
-	if _, err := a.pool.Exec(context.Background(), `INSERT INTO eventos (nome, data, local, preco_centavos,
-		capacidade, limite_por_comprador, vendas_inicio, vendas_fim, status)
-		VALUES ('Festa', '2030-06-10', 'Salão', 10000, 100, 10, '2030-01-01', '2030-06-01', 'publicado')`); err != nil {
+	if _, err := a.pool.Exec(context.Background(), `INSERT INTO eventos (nome, data, local, preco_pacote_centavos,
+		ingressos_no_pacote, preco_extra_centavos, capacidade, limite_por_comprador, vendas_inicio, vendas_fim, status)
+		VALUES ('Festa', '2030-06-10', 'Salão', 10000, 1, 10000, 100, 10, '2030-01-01', '2030-06-01', 'publicado')`); err != nil {
 		t.Fatal(err)
 	}
 	return a
@@ -74,9 +74,10 @@ func (a *ambiente) venda(metodo string, parcelas, quantidade int) (int64, string
 		if err := tx.QueryRow(ctx, `WITH c AS (INSERT INTO clientes (cpf, nome, email, telefone)
 				VALUES (lpad((floor(random() * 1e11))::bigint::text, 11, '0'), 'Ana', 'ana@exemplo.com', '1199')
 				RETURNING id)
-			INSERT INTO vendas (evento_id, cliente_id, nome, email, telefone, quantidade,
-				preco_unitario_centavos, valor_total_centavos, metodo, parcelas, dia_pagamento, status)
-			SELECT 1, c.id, 'Ana', 'ana@exemplo.com', '1199', $1, 10000, $1 * 10000,
+			INSERT INTO vendas (evento_id, cliente_id, nome, email, telefone, quantidade, tipo,
+				preco_pacote_centavos, ingressos_no_pacote, preco_extra_centavos, quantidade_extras,
+				valor_total_centavos, metodo, parcelas, dia_pagamento, status)
+			SELECT 1, c.id, 'Ana', 'ana@exemplo.com', '1199', $1, 'pacote', 10000, 1, 10000, $1 - 1, $1 * 10000,
 				$2, $3, $4, 'aguardando_pagamento' FROM c RETURNING id`,
 			quantidade, metodo, nParcelas, dia).Scan(&id); err != nil {
 			return err

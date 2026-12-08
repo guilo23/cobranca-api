@@ -3,6 +3,7 @@ package email_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -20,13 +21,14 @@ import (
 var inicio = time.Date(2030, 1, 15, 12, 0, 0, 0, evento.Fuso)
 
 type ambiente struct {
-	t      *testing.T
-	pool   *pgxpool.Pool
-	vendas *aprovacao.Servico
-	caixa  *falso.Enviador
-	fila   *email.Fila
-	agora  time.Time
-	evento int64
+	t       *testing.T
+	pool    *pgxpool.Pool
+	vendas  *aprovacao.Servico
+	caixa   *falso.Enviador
+	fila    *email.Fila
+	agora   time.Time
+	evento  int64
+	criadas int // CPFs distintos: um pacote ativo por CPF no evento
 }
 
 func montar(t *testing.T) *ambiente {
@@ -38,8 +40,9 @@ func montar(t *testing.T) *ambiente {
 	ev := evento.Novo(a.pool, relogio)
 	ctx := context.Background()
 	id, err := ev.Criar(ctx, evento.Formulario{
-		Nome: "Formatura <2030>", Data: "2030-06-10T20:00", Local: "Salão", Preco: "100,00",
-		Capacidade: "500", LimitePorComprador: "500",
+		Nome: "Formatura <2030>", Data: "2030-06-10T20:00", Local: "Salão",
+		PrecoPacote: "100,00", IngressosNoPacote: "1", PrecoExtra: "100,00",
+		Capacidade: "500", LimitePorComprador: "499",
 		VendasInicio: "2030-01-01T00:00", VendasFim: "2030-06-01T00:00",
 	})
 	if err != nil {
@@ -52,17 +55,35 @@ func montar(t *testing.T) *ambiente {
 	return a
 }
 
-// venda cria uma venda pendente de 2 ingressos, Pix em 2x de R$ 100,00.
+// cpfDoComprador gera um CPF válido diferente para cada venda (o comprador é
+// titular); a base 900000000 não colide com os titulares dos testes.
+func cpfDoComprador(n int) string {
+	d := []byte(fmt.Sprintf("%09d", 900000000+n))
+	for _, tam := range []int{9, 10} {
+		soma := 0
+		for i := range tam {
+			soma += int(d[i]-'0') * (tam + 1 - i)
+		}
+		dv := soma * 10 % 11 % 10
+		d = append(d, byte('0'+dv))
+	}
+	return string(d)
+}
+
+// venda cria uma venda pendente de um pacote de 1 ingresso + 1 extra, Pix em
+// 2x de R$ 100,00. O comprador é o 1º titular.
 func (a *ambiente) venda(nome, endereco string) int64 {
 	a.t.Helper()
+	a.criadas++
 	var id int64
 	err := a.pool.QueryRow(context.Background(), `WITH c AS (
-			INSERT INTO clientes (cpf, nome, email, telefone) VALUES ('52998224725', $2, $3, '11999990000')
+			INSERT INTO clientes (cpf, nome, email, telefone) VALUES ($4, $2, $3, '11999990000')
 			ON CONFLICT (cpf) DO UPDATE SET nome = excluded.nome RETURNING id)
-		INSERT INTO vendas (evento_id, cliente_id, nome, email, telefone, quantidade,
-			preco_unitario_centavos, valor_total_centavos, metodo, parcelas, dia_pagamento)
-		SELECT $1, c.id, $2, $3, '11999990000', 2, 10000, 20000, 'pix', 2, 10 FROM c
-		RETURNING id`, a.evento, nome, endereco).Scan(&id)
+		INSERT INTO vendas (evento_id, cliente_id, nome, email, telefone, quantidade, tipo,
+			preco_pacote_centavos, ingressos_no_pacote, preco_extra_centavos, quantidade_extras,
+			valor_total_centavos, metodo, parcelas, dia_pagamento)
+		SELECT $1, c.id, $2, $3, '11999990000', 2, 'pacote', 10000, 1, 10000, 1, 20000, 'pix', 2, 10 FROM c
+		RETURNING id`, a.evento, nome, endereco, cpfDoComprador(a.criadas)).Scan(&id)
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -194,7 +215,7 @@ func TestLinkDePagamentoDepoisDosTitulares(t *testing.T) {
 	formulario := a.aprovar(id)
 	a.processar()
 	pagar, err := a.vendas.EnviarTitulares(ctx, formulario, []aprovacao.Titular{
-		{Nome: "Ana", CPF: "52998224725"}, {Nome: "Bia", CPF: "11144477735"}})
+		{Nome: "Bia", CPF: "11144477735"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +249,7 @@ func TestPrioridadeEOrdemDeChegada(t *testing.T) {
 	}
 	a.aprovar(vC)
 	if _, err := a.vendas.EnviarTitulares(ctx, tokenD, []aprovacao.Titular{
-		{Nome: "D1", CPF: "52998224725"}, {Nome: "D2", CPF: "11144477735"}}); err != nil {
+		{Nome: "D2", CPF: "11144477735"}}); err != nil {
 		t.Fatal(err)
 	}
 	a.processar()

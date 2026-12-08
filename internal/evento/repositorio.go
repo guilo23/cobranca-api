@@ -25,13 +25,13 @@ func Novo(pool *pgxpool.Pool, agora func() time.Time) *Servico {
 	return &Servico{pool, agora}
 }
 
-const colunas = `id, nome, descricao, data, local, preco_centavos, capacidade,
-	limite_por_comprador, vendas_inicio, vendas_fim, status`
+const colunas = `id, nome, descricao, data, local, preco_pacote_centavos, ingressos_no_pacote,
+	preco_extra_centavos, capacidade, limite_por_comprador, vendas_inicio, vendas_fim, status`
 
 func ler(linha pgx.Row) (Evento, error) {
 	var e Evento
-	err := linha.Scan(&e.ID, &e.Nome, &e.Descricao, &e.Data, &e.Local, &e.PrecoCentavos,
-		&e.Capacidade, &e.LimitePorComprador, &e.VendasInicio, &e.VendasFim, &e.Status)
+	err := linha.Scan(&e.ID, &e.Nome, &e.Descricao, &e.Data, &e.Local, &e.PrecoPacoteCentavos,
+		&e.IngressosNoPacote, &e.PrecoExtraCentavos, &e.Capacidade, &e.LimitePorComprador, &e.VendasInicio, &e.VendasFim, &e.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Evento{}, ErrNaoEncontrado
 	}
@@ -46,11 +46,11 @@ func (s *Servico) Criar(ctx context.Context, f Formulario) (int64, error) {
 	}
 	var id int64
 	err := s.pool.QueryRow(ctx, `INSERT INTO eventos
-		(nome, descricao, data, local, preco_centavos, capacidade, limite_por_comprador,
-		 vendas_inicio, vendas_fim)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		e.Nome, e.Descricao, e.Data, e.Local, e.PrecoCentavos, e.Capacidade, e.LimitePorComprador,
-		e.VendasInicio, e.VendasFim).Scan(&id)
+		(nome, descricao, data, local, preco_pacote_centavos, ingressos_no_pacote, preco_extra_centavos,
+		 capacidade, limite_por_comprador, vendas_inicio, vendas_fim)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+		e.Nome, e.Descricao, e.Data, e.Local, e.PrecoPacoteCentavos, e.IngressosNoPacote, e.PrecoExtraCentavos,
+		e.Capacidade, e.LimitePorComprador, e.VendasInicio, e.VendasFim).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
@@ -161,11 +161,12 @@ func (s *Servico) alterar(ctx context.Context, id int64, mudar func(pgx.Tx, *Eve
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE eventos SET nome = $2, descricao = $3, data = $4, local = $5,
-			preco_centavos = $6, capacidade = $7, limite_por_comprador = $8, vendas_inicio = $9,
-			vendas_fim = $10, status = $11, atualizado_em = now()
+			preco_pacote_centavos = $6, ingressos_no_pacote = $7, preco_extra_centavos = $8,
+			capacidade = $9, limite_por_comprador = $10, vendas_inicio = $11,
+			vendas_fim = $12, status = $13, atualizado_em = now()
 			WHERE id = $1`,
-			e.ID, e.Nome, e.Descricao, e.Data, e.Local, e.PrecoCentavos, e.Capacidade,
-			e.LimitePorComprador, e.VendasInicio, e.VendasFim, e.Status)
+			e.ID, e.Nome, e.Descricao, e.Data, e.Local, e.PrecoPacoteCentavos, e.IngressosNoPacote,
+			e.PrecoExtraCentavos, e.Capacidade, e.LimitePorComprador, e.VendasInicio, e.VendasFim, e.Status)
 		return err
 	})
 }

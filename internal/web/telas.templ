@@ -23,11 +23,30 @@ func dataBR(e evento.Evento) string {
 	return quando(*e.Data)
 }
 
-func precoBR(e evento.Evento) string {
-	if e.PrecoCentavos == nil {
+func reaisOuTraco(c *int64) string {
+	if c == nil {
 		return "—"
 	}
-	return dinheiro.Reais(*e.PrecoCentavos)
+	return dinheiro.Reais(*c)
+}
+
+// pacoteBR é o pacote para mostrar: preço e quantos ingressos inclui.
+func pacoteBR(e evento.Evento) string {
+	if e.PrecoPacoteCentavos == nil {
+		return "—"
+	}
+	texto := dinheiro.Reais(*e.PrecoPacoteCentavos)
+	if e.IngressosNoPacote != nil {
+		texto += " (" + ingressosTexto(*e.IngressosNoPacote) + ")"
+	}
+	return texto
+}
+
+func ingressosTexto(n int) string {
+	if n == 1 {
+		return "1 ingresso"
+	}
+	return strconv.Itoa(n) + " ingressos"
 }
 
 templ base(titulo string) {
@@ -93,14 +112,15 @@ templ paginaLista(eventos []evento.Evento) {
 			} else {
 				<table>
 					<thead>
-						<tr><th>Nome</th><th>Data</th><th>Preço</th><th>Status</th></tr>
+						<tr><th>Nome</th><th>Data</th><th>Pacote</th><th>Extra</th><th>Status</th></tr>
 					</thead>
 					<tbody>
 						for _, e := range eventos {
 							<tr>
 								<td><a href={ templ.SafeURL(caminho(e.ID, "")) }>{ e.Nome }</a></td>
 								<td>{ dataBR(e) }</td>
-								<td>{ precoBR(e) }</td>
+								<td>{ pacoteBR(e) }</td>
+								<td>{ reaisOuTraco(e.PrecoExtraCentavos) }</td>
 								<td><span class={ "selo", string(e.Status) }>{ string(e.Status) }</span></td>
 							</tr>
 						}
@@ -137,9 +157,19 @@ templ formulario(acao, botao string, f evento.Formulario, erros evento.Erros) {
 		</label>
 		@campo("Data e hora do evento", "data", "datetime-local", f.Data, "", erros)
 		@campo("Local", "local", "text", f.Local, "", erros)
-		@campo("Preço (R$)", "preco", "text", f.Preco, "100,00", erros)
-		@campo("Capacidade", "capacidade", "number", f.Capacidade, "", erros)
-		@campo("Limite por comprador", "limite_por_comprador", "number", f.LimitePorComprador, "", erros)
+		<fieldset>
+			<legend>Pacote</legend>
+			@campo("Preço do pacote (R$)", "preco_pacote", "text", f.PrecoPacote, "500,00", erros)
+			@campo("Ingressos no pacote (com o do comprador)", "ingressos_no_pacote", "number", f.IngressosNoPacote, "", erros)
+			<small>Os ingressos além do primeiro são brindes. Todos precisam de titular.</small>
+		</fieldset>
+		<fieldset>
+			<legend>Ingressos extras</legend>
+			@campo("Preço do ingresso extra (R$)", "preco_extra", "text", f.PrecoExtra, "50,00", erros)
+			@campo("Limite de extras por comprador", "limite_por_comprador", "number", f.LimitePorComprador, "", erros)
+			<small>Soma os extras de todas as compras do CPF no evento; os ingressos do pacote não contam.</small>
+		</fieldset>
+		@campo("Capacidade (todos os ingressos)", "capacidade", "number", f.Capacidade, "", erros)
 		@campo("Início das vendas", "vendas_inicio", "datetime-local", f.VendasInicio, "", erros)
 		@campo("Fim das vendas", "vendas_fim", "datetime-local", f.VendasFim, "", erros)
 		<button type="submit">{ botao }</button>

@@ -46,6 +46,25 @@ func (s *Servidor) gerarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
 	s.voltar(w, r, caminho(id, "#links"), err, "Link de compra gerado. Copie e envie ao comprador.")
 }
 
+// gerarLinkDeExtras gera o link a partir da venda do pacote e leva ao quadro
+// de links do evento, onde ele pode ser copiado.
+func (s *Servidor) gerarLinkDeExtras(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	l, err := s.compra.GerarLinkDeExtras(r.Context(), id, r.PostFormValue("dias_iniciais") == "sim")
+	switch {
+	case errors.Is(err, compra.ErrNaoEncontrado):
+		http.NotFound(w, r)
+	case err != nil:
+		s.voltar(w, r, "/vendas", err, "")
+	default:
+		s.voltar(w, r, caminho(l.EventoID, "#links"), nil, "Link de extras gerado. Copie e envie ao comprador.")
+	}
+}
+
 func (s *Servidor) revogarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -65,8 +84,15 @@ type telaDeCompra struct {
 	Token     string
 	Evento    evento.Evento
 	DiaMinimo int
+	Extras    bool   // link de extras
+	Comprador string // primeiro nome, no link de extras
 	Form      compra.Formulario
 	Erros     compra.Erros
+}
+
+func novaTelaDeCompra(token string, ab compra.Abertura, f compra.Formulario, erros compra.Erros) telaDeCompra {
+	return telaDeCompra{Token: token, Evento: ab.Evento, DiaMinimo: ab.DiaMinimo, Extras: ab.Extras,
+		Comprador: ab.Comprador, Form: f, Erros: erros}
 }
 
 func (s *Servidor) telaCompra(w http.ResponseWriter, r *http.Request) {
@@ -76,8 +102,11 @@ func (s *Servidor) telaCompra(w http.ResponseWriter, r *http.Request) {
 	if s.respostaDoLink(w, r, err) {
 		return
 	}
-	render(w, r, http.StatusOK, paginaCompra(telaDeCompra{Token: token, Evento: ab.Evento,
-		DiaMinimo: ab.DiaMinimo, Form: compra.Formulario{Quantidade: "1"}}))
+	f := compra.Formulario{}
+	if ab.Extras {
+		f.Extras = "1"
+	}
+	render(w, r, http.StatusOK, paginaCompra(novaTelaDeCompra(token, ab, f, nil)))
 }
 
 // respostaDoLink trata os erros do link; devolve true se já respondeu.
@@ -106,7 +135,7 @@ func (s *Servidor) enviarCompra(w http.ResponseWriter, r *http.Request) {
 	v := r.PostFormValue
 	f := compra.Formulario{
 		Nome: v("nome"), CPF: v("cpf"), Email: v("email"), Telefone: v("telefone"),
-		Quantidade: v("quantidade"), Forma: compra.Forma(v("forma")),
+		QuerExtras: v("quer_extras") == "sim", Extras: v("extras"), Forma: compra.Forma(v("forma")),
 		Parcelas: v("parcelas"), DiaPagamento: v("dia_pagamento"),
 	}
 	_, err := s.compra.Comprar(r.Context(), token, f)
@@ -115,7 +144,7 @@ func (s *Servidor) enviarCompra(w http.ResponseWriter, r *http.Request) {
 		if s.respostaDoLink(w, r, err) {
 			return
 		}
-		render(w, r, http.StatusUnprocessableEntity, paginaCompra(telaDeCompra{token, ab.Evento, ab.DiaMinimo, f, erros}))
+		render(w, r, http.StatusUnprocessableEntity, paginaCompra(novaTelaDeCompra(token, ab, f, erros)))
 		return
 	}
 	if s.respostaDoLink(w, r, err) {
@@ -168,6 +197,13 @@ func celulaSegura(s string) string {
 	return s
 }
 
+func idOuVazio(id *int64) string {
+	if id == nil {
+		return ""
+	}
+	return strconv.FormatInt(*id, 10)
+}
+
 func valorCSV(centavos int64) string {
 	return fmt.Sprintf("%d,%02d", centavos/100, centavos%100)
 }
@@ -184,12 +220,13 @@ func (s *Servidor) exportarVendas(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "\xef\xbb\xbf")
 	c := csv.NewWriter(w)
 	c.Comma = ';'
-	c.Write([]string{"venda", "evento", "comprador", "cpf", "email", "telefone", "quantidade",
-		"total", "forma", "status", "pago", "em_aberto", "criada_em"})
+	c.Write([]string{"venda", "evento", "comprador", "cpf", "email", "telefone", "tipo", "venda_do_pacote",
+		"ingressos", "extras", "total", "forma", "status", "pago", "em_aberto", "criada_em"})
 	for _, v := range vendas {
 		c.Write([]string{
 			strconv.FormatInt(v.ID, 10), celulaSegura(v.Evento), celulaSegura(v.Comprador), v.CPF,
-			celulaSegura(v.Email), celulaSegura(v.Telefone), strconv.Itoa(v.Quantidade),
+			celulaSegura(v.Email), celulaSegura(v.Telefone), v.Tipo.Texto(), idOuVazio(v.VendaPacoteID),
+			strconv.Itoa(v.Quantidade), strconv.Itoa(v.Extras),
 			valorCSV(v.TotalCentavos), v.Forma(), v.Status.Texto(), valorCSV(v.PagoCentavos),
 			valorCSV(v.EmAbertoCentavos), quando(v.CriadoEm),
 		})

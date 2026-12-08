@@ -254,7 +254,34 @@ func (s *Servico) Cancelar(ctx context.Context, vendaID int64, motivo string) er
 // vagas e os CPFs (só vendas ativas contam), desliga o formulário e os links
 // de pagamento (Pagar recusa venda encerrada), tira os e-mails da fila e avisa
 // o comprador. O Checkout aberto é inativado por InativarCheckouts.
+//
+// Na venda do pacote, as vendas de extras ativas ligadas a ela são canceladas
+// junto, cada uma com o próprio e-mail: extra sem pacote não existe (ADR
+// 0012). Travar o pacote antes dos extras é a mesma ordem da compra de
+// extras, que trava o pacote; assim nenhuma venda de extras escapa.
 func (s *Servico) cancelar(ctx context.Context, tx pgx.Tx, vendaID int64, motivo string) error {
+	if err := s.cancelarUma(ctx, tx, vendaID, motivo); err != nil {
+		return err
+	}
+	linhas, err := tx.Query(ctx, `SELECT id FROM vendas WHERE venda_pacote_id = $1
+		AND status NOT IN ('rejeitada', 'expirada', 'cancelada') ORDER BY id FOR UPDATE`, vendaID)
+	if err != nil {
+		return err
+	}
+	extras, err := pgx.CollectRows(linhas, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range extras {
+		if err := s.cancelarUma(ctx, tx, id,
+			fmt.Sprintf("Cancelada junto com a venda do pacote (#%d): %s", vendaID, motivo)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Servico) cancelarUma(ctx context.Context, tx pgx.Tx, vendaID int64, motivo string) error {
 	if _, err := tx.Exec(ctx, `UPDATE vendas SET status = 'cancelada', cancelada_em = $2,
 		motivo_cancelamento = $3, formulario_token_hash = NULL, formulario_valido_ate = NULL,
 		atualizado_em = now() WHERE id = $1`, vendaID, s.agora(), motivo); err != nil {

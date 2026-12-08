@@ -169,7 +169,7 @@ func TestFluxoDeEvento(t *testing.T) {
 	a := montar(t)
 	a.entrar(t)
 
-	resp, corpo := a.pedir(t, "POST", "/eventos", url.Values{"nome": {""}, "preco": {"abc"}})
+	resp, corpo := a.pedir(t, "POST", "/eventos", url.Values{"nome": {""}, "preco_pacote": {"abc"}})
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Informe o nome.") || !strings.Contains(corpo, `value="abc"`) {
 		t.Fatalf("inválido: %d", resp.StatusCode)
 	}
@@ -190,7 +190,8 @@ func TestFluxoDeEvento(t *testing.T) {
 	}
 
 	dados := url.Values{
-		"nome": {"Festa"}, "data": {"2099-06-10T20:00"}, "local": {"Salão"}, "preco": {"100,00"},
+		"nome": {"Festa"}, "data": {"2099-06-10T20:00"}, "local": {"Salão"}, "preco_pacote": {"100,00"},
+		"ingressos_no_pacote": {"1"}, "preco_extra": {"50,00"},
 		"capacidade": {"10"}, "limite_por_comprador": {"2"}, "vendas_inicio": {"2099-01-01T00:00"},
 		"vendas_fim": {"2099-06-01T00:00"},
 	}

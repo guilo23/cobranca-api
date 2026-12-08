@@ -42,6 +42,9 @@ small { font-weight: 400; }
 .compra .parcelado, .compra .so-cartao { display: none; }
 .compra:has(input[name=forma][value=pix_parcelado]:checked) .parcelado { display: flex; flex-direction: column; gap: 10px; }
 .compra:has(input[name=forma][value=cartao]:checked) .so-cartao { display: block; }
+/* Quantidade de extras só com a caixa "Quero ingressos extras" marcada. */
+.compra .extras { display: none; }
+.compra:has(input[name=quer_extras]:checked) .extras { display: block; }
 .total { font-weight: 600; margin: 0; }
 .total:empty { display: none; }
 .filtros { flex-direction: row !important; flex-wrap: wrap; align-items: flex-end; }
