@@ -219,71 +219,124 @@ templ paginaMuitasTentativas() {
 	}
 }
 
-// ---------- Links de compra (detalhe do evento) ----------
+// ---------- Links de compra (páginas do evento) ----------
 
-templ quadroLinks(e evento.Evento, t telaLinks) {
-	<section class="cartao" id="links">
-		<h2>Links de compra</h2>
+func tituloDoLink(l compra.Link) string {
+	if l.Apelido == "" {
+		return "Link gerado"
+	}
+	return "Link gerado: " + l.Apelido
+}
+
+// campoDoLink mostra o endereço do link com o botão Copiar.
+templ campoDoLink(l compra.Link, base string) {
+	<input type="text" readonly value={ base + l.Token } id={ "link-" + idTexto(l.ID) } aria-label="Link de compra"/>
+	<button type="button" data-copiar={ "link-" + idTexto(l.ID) }>Copiar</button>
+}
+
+templ paginaNovoLink(e evento.Evento, gerado *compra.Link, base string, rc recados) {
+	@painel("Novo link de compra") {
+		@voltarAoEvento(e)
+		@mostrarRecados(rc)
+		if gerado != nil {
+			<section class="cartao">
+				<h2>{ tituloDoLink(*gerado) }</h2>
+				<div class="linha">
+					@campoDoLink(*gerado, base)
+				</div>
+				<p>
+					<small>
+						Vale até { quando(gerado.ValidoAte) } e gera uma única venda. Envie ao comprador pelo WhatsApp.
+						if gerado.PermiteDiasIniciais {
+							Este link permite dias 1 a 4 como dia de pagamento.
+						}
+					</small>
+				</p>
+				<p><a href={ templ.SafeURL(rotaLinks(e.ID)) }>Ver o histórico de links</a></p>
+			</section>
+		}
 		if e.Status == evento.Publicado {
-			<form class="linha" method="post" action={ templ.SafeURL(caminho(e.ID, "/links")) }>
-				<input type="text" name="apelido" maxlength="200" placeholder="Apelido (ex.: nome do contato)" aria-label="Apelido do link"/>
-				<label><input type="checkbox" name="dias_iniciais" value="sim"/> Permitir dias de pagamento 1 a 4</label>
-				<button type="submit">Gerar link de compra</button>
-			</form>
-			<p><small>Cada link vale por { strconv.Itoa(int(compra.Validade.Hours())) } horas e gera uma única venda. Os links de extras são gerados na lista de vendas e aparecem aqui.</small></p>
-		} else {
-			<p>Publique o evento para gerar links de compra.</p>
-		}
-		if len(t.Links) > 0 {
-			<table>
-				<thead>
-					<tr><th>Apelido</th><th>Situação</th><th>Criado</th><th>Válido até</th><th>Link</th></tr>
-				</thead>
-				<tbody>
-					for _, l := range t.Links {
-						<tr>
-							<td>
-								if l.Comprador != nil {
-									Extras de { *l.Comprador }
-									<br/>
-									<small>pacote #{ idTexto(*l.VendaPacoteID) }</small>
-								} else {
-									{ l.Apelido }
-								}
-								if l.PermiteDiasIniciais {
-									<br/>
-									<small>permite dias 1 a 4</small>
-								}
-							</td>
-							<td>
-								<span class={ "selo", l.Situacao(t.Agora) }>{ l.Situacao(t.Agora) }</span>
-								if l.VendaID != nil {
-									<small>venda #{ idTexto(*l.VendaID) }</small>
-								}
-								if l.UltimaRecusa != nil && l.VendaID == nil {
-									<br/>
-									<small class="erro">Última recusa ({ quando(*l.RecusadoEm) }): { *l.UltimaRecusa }</small>
-								}
-							</td>
-							<td>{ quando(l.CriadoEm) }</td>
-							<td>{ quando(l.ValidoAte) }</td>
-							<td>
-								if l.Situacao(t.Agora) == "aberto" {
-									<div class="linha">
-										<input type="text" readonly value={ t.Base + l.Token } id={ "link-" + idTexto(l.ID) } aria-label="Link de compra"/>
-										<button type="button" data-copiar={ "link-" + idTexto(l.ID) }>Copiar</button>
-										<form method="post" action={ templ.SafeURL("/links/" + idTexto(l.ID) + "/revogar") }>
-											<button class="perigo" type="submit">Revogar</button>
-										</form>
-									</div>
-								}
-							</td>
-						</tr>
+			<form class="cartao" method="post" action={ templ.SafeURL(caminho(e.ID, "/links")) }>
+				<label>
+					Apelido (opcional)
+					<input type="text" name="apelido" maxlength="200" placeholder="Ex.: nome do contato no WhatsApp"/>
+				</label>
+				<label class="opcao"><input type="checkbox" name="dias_iniciais" value="sim"/> Permitir dias de pagamento 1 a 4</label>
+				<button type="submit">
+					if gerado != nil {
+						Gerar outro link
+					} else {
+						Gerar link de compra
 					}
-				</tbody>
-			</table>
+				</button>
+				<p><small>Cada link vale por { strconv.Itoa(int(compra.Validade.Hours())) } horas e gera uma única venda.</small></p>
+			</form>
+		} else {
+			<div class="cartao"><p>Publique o evento para gerar links de compra.</p></div>
 		}
-	</section>
+	}
+}
+
+templ paginaHistoricoDeLinks(e evento.Evento, t telaLinks, rc recados) {
+	@painel("Histórico de links") {
+		@voltarAoEvento(e)
+		@mostrarRecados(rc)
+		<div class="cartao">
+			<p><small>Links de compra e de extras do evento. Os links de extras são gerados na lista de vendas.</small></p>
+			if len(t.Links) == 0 {
+				<p>Nenhum link gerado.</p>
+			} else {
+				<table>
+					<thead>
+						<tr><th>Link</th><th>Situação</th><th>Criado</th><th>Válido até</th><th></th></tr>
+					</thead>
+					<tbody>
+						for _, l := range t.Links {
+							<tr>
+								<td>
+									if l.Comprador != nil {
+										Extras de { *l.Comprador }
+										<br/>
+										<small>pacote #{ idTexto(*l.VendaPacoteID) }</small>
+									} else if l.Apelido != "" {
+										{ l.Apelido }
+									} else {
+										<small>sem apelido</small>
+									}
+									if l.PermiteDiasIniciais {
+										<br/>
+										<small>permite dias 1 a 4</small>
+									}
+								</td>
+								<td>
+									<span class={ "selo", l.Situacao(t.Agora) }>{ l.Situacao(t.Agora) }</span>
+									if l.VendaID != nil {
+										<small>venda #{ idTexto(*l.VendaID) }</small>
+									}
+									if l.UltimaRecusa != nil && l.VendaID == nil {
+										<br/>
+										<small class="erro">Última recusa ({ quando(*l.RecusadoEm) }): { *l.UltimaRecusa }</small>
+									}
+								</td>
+								<td>{ quando(l.CriadoEm) }</td>
+								<td>{ quando(l.ValidoAte) }</td>
+								<td>
+									if l.Situacao(t.Agora) == "aberto" {
+										<div class="linha">
+											@campoDoLink(l, t.Base)
+											<form method="post" action={ templ.SafeURL("/links/" + idTexto(l.ID) + "/revogar") }>
+												<button class="perigo" type="submit">Revogar</button>
+											</form>
+										</div>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		</div>
+	}
 }
 
 // ---------- Vendas ----------

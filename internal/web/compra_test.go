@@ -39,8 +39,8 @@ func (a ambiente) gerarLink(t *testing.T, evento, apelido string) string {
 	t.Helper()
 	corpo := a.postar(t, evento+"/links", url.Values{"apelido": {apelido}})
 	m := linkDeCompra.FindStringSubmatch(corpo)
-	if m == nil || !strings.Contains(corpo, "Link de compra gerado.") {
-		t.Fatalf("link não apareceu no detalhe do evento")
+	if m == nil || !strings.Contains(corpo, "Link de compra gerado.") || !strings.Contains(corpo, "Link gerado") {
+		t.Fatalf("link gerado não apareceu para copiar")
 	}
 	return m[0]
 }
@@ -58,8 +58,8 @@ func TestFluxoDeCompra(t *testing.T) {
 	a.entrar(t)
 	evento := eventoAberto(t, a.pool)
 	link := a.gerarLink(t, evento, "Ana do WhatsApp")
-	if _, corpo := a.pedir(t, "GET", evento, nil); !strings.Contains(corpo, "Ana do WhatsApp") || !strings.Contains(corpo, "aberto") {
-		t.Fatal("link fora do detalhe do evento")
+	if _, corpo := a.pedir(t, "GET", evento+"/links", nil); !strings.Contains(corpo, "Ana do WhatsApp") || !strings.Contains(corpo, "aberto") {
+		t.Fatal("link fora do histórico de links")
 	}
 
 	// O comprador não tem sessão.
@@ -82,8 +82,8 @@ func TestFluxoDeCompra(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Este CPF ainda pode comprar 2.") {
 		t.Fatalf("acima do limite: %d", resp.StatusCode)
 	}
-	if _, corpo = a.pedir(t, "GET", evento, nil); !strings.Contains(corpo, "Última recusa") {
-		t.Fatal("recusa fora do detalhe do evento")
+	if _, corpo = a.pedir(t, "GET", evento+"/links", nil); !strings.Contains(corpo, "Última recusa") {
+		t.Fatal("recusa fora do histórico de links")
 	}
 
 	resp, corpo = comprador.pedir(t, "POST", link, compraValida())
@@ -105,18 +105,18 @@ func TestFluxoDeCompra(t *testing.T) {
 	if _, corpo = a.pedir(t, "GET", "/aprovacoes", nil); !strings.Contains(corpo, "Ana Compradora") {
 		t.Fatal("venda fora das aprovações")
 	}
-	if _, corpo = a.pedir(t, "GET", evento, nil); !strings.Contains(corpo, "usado") {
+	if _, corpo = a.pedir(t, "GET", evento+"/links", nil); !strings.Contains(corpo, "usado") {
 		t.Fatal("link não aparece como usado")
 	}
 
 	// Link revogado deixa de abrir.
 	outro := a.gerarLink(t, evento, "")
-	_, corpo = a.pedir(t, "GET", evento, nil)
+	_, corpo = a.pedir(t, "GET", evento+"/links", nil)
 	m := revogar.FindStringSubmatch(corpo)
 	if m == nil {
 		t.Fatal("sem botão de revogar")
 	}
-	if corpo = a.postar(t, m[0], nil); !strings.Contains(corpo, "Link revogado.") {
+	if corpo = a.postar(t, m[0], nil); !strings.Contains(corpo, "Link revogado.") || !strings.Contains(corpo, "Histórico de links") {
 		t.Fatal("revogação sem aviso")
 	}
 	if resp, corpo = comprador.pedir(t, "GET", outro, nil); resp.StatusCode != http.StatusNotFound || !strings.Contains(corpo, "indisponível") {
@@ -283,7 +283,7 @@ func TestLinkComDiasIniciais(t *testing.T) {
 	corpo := a.postar(t, evento+"/links", url.Values{"apelido": {"combinado"}, "dias_iniciais": {"sim"}})
 	m := linkDeCompra.FindStringSubmatch(corpo) // o mais novo vem primeiro
 	if m == nil || !strings.Contains(corpo, "permite dias 1 a 4") {
-		t.Fatal("link com dias iniciais fora do detalhe do evento")
+		t.Fatal("link com dias iniciais fora da página do link gerado")
 	}
 	if _, corpo := comprador.pedir(t, "GET", m[0], nil); !strings.Contains(corpo, `<option value="1">1</option>`) {
 		t.Fatal("link combinado sem os dias 1 a 4")
@@ -349,5 +349,34 @@ func TestLinkDeExtrasPeloPainel(t *testing.T) {
 	}
 	if _, corpo = a.pedir(t, "GET", "/aprovacoes", nil); !strings.Contains(corpo, "só extras, do pacote #") {
 		t.Fatal("venda de extras fora das aprovações")
+	}
+}
+
+// A página do link gerado só mostra link aberto do próprio evento.
+func TestPaginaDoLinkGerado(t *testing.T) {
+	a := montar(t)
+	a.entrar(t)
+	evento := eventoAberto(t, a.pool)
+	outro := eventoAberto(t, a.pool)
+	resp, _ := a.pedir(t, "POST", evento+"/links", url.Values{"apelido": {"Bia"}})
+	pagina := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(pagina, evento+"/links/novo?link=") {
+		t.Fatalf("geração: %d %q", resp.StatusCode, pagina)
+	}
+	_, corpo := a.pedir(t, "GET", pagina, nil)
+	m := linkDeCompra.FindStringSubmatch(corpo)
+	if m == nil || !strings.Contains(corpo, "Link gerado: Bia") || !strings.Contains(corpo, "Gerar outro link") {
+		t.Fatal("link gerado fora da página")
+	}
+	consulta := strings.TrimPrefix(pagina, evento+"/links/novo")
+	if _, corpo = a.pedir(t, "GET", outro+"/links/novo"+consulta, nil); strings.Contains(corpo, "Link gerado") {
+		t.Fatal("link de outro evento mostrado")
+	}
+	comprador := ambiente{url: a.url, cliente: &http.Client{}}
+	if resp, _ := comprador.pedir(t, "POST", m[0], compraValida()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("compra: %d", resp.StatusCode)
+	}
+	if _, corpo = a.pedir(t, "GET", pagina, nil); strings.Contains(corpo, "Link gerado") {
+		t.Fatal("link usado mostrado como novo")
 	}
 }

@@ -54,3 +54,9 @@ small { font-weight: 400; }
 .selo.expirado, .selo.revogado, .selo.rejeitada, .selo.expirada, .selo.cancelada { background: #fee2e2; }
 .selo.inadimplente { background: #fef3c7; }
 main:has(.filtros) { max-width: 1200px; }
+/* Visão geral do evento. */
+.dados { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0; }
+.dados dt { font-weight: 600; }
+.dados dd { margin: 0; }
+.botao.desabilitado { background: #cbd5e1; cursor: not-allowed; }
+.secundario, button.secundario { background: #fff; color: var(--azul); border: 1px solid var(--azul); }

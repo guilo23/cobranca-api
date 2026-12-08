@@ -241,6 +241,16 @@ func (s *Servico) ListarLinks(ctx context.Context, eventoID int64) ([]Link, erro
 	})
 }
 
+// ObterLink devolve um link de compra ou de extras pelo id.
+func (s *Servico) ObterLink(ctx context.Context, linkID int64) (Link, error) {
+	var l Link
+	err := s.pool.QueryRow(ctx, "SELECT "+colunasLink+" FROM links_de_compra WHERE id = $1", linkID).Scan(destinoLink(&l)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Link{}, ErrNaoEncontrado
+	}
+	return l, err
+}
+
 // RevogarLink impede novos envios por um link ainda não usado.
 func (s *Servico) RevogarLink(ctx context.Context, linkID int64) (eventoID int64, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

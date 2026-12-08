@@ -183,23 +183,73 @@ templ paginaNovo(f evento.Formulario, erros evento.Erros) {
 	}
 }
 
-templ paginaDetalhe(e evento.Evento, f evento.Formulario, erros evento.Erros, rc recados, links telaLinks) {
+func inteiroOuTraco(n *int) string {
+	if n == nil {
+		return "—"
+	}
+	return strconv.Itoa(*n)
+}
+
+func periodoBR(e evento.Evento) string {
+	if e.VendasInicio == nil || e.VendasFim == nil {
+		return "—"
+	}
+	return quando(*e.VendasInicio) + " a " + quando(*e.VendasFim)
+}
+
+// paginaEvento é a visão geral do evento: dados só para leitura e os botões.
+// A área abaixo do cabeçalho fica para o resumo e os gráficos (Fase 9).
+templ paginaEvento(e evento.Evento, rc recados) {
 	@painel(e.Nome) {
 		@mostrarRecados(rc)
-		<div class="cartao linha">
-			<span class={ "selo", string(e.Status) }>{ string(e.Status) }</span>
-			if e.Status == evento.Publicado {
-				<form method="post" action={ templ.SafeURL(caminho(e.ID, "/rascunho")) }>
-					<button type="submit">Voltar para rascunho</button>
-				</form>
-			} else {
-				<form method="post" action={ templ.SafeURL(caminho(e.ID, "/publicar")) }>
-					<button type="submit">Publicar</button>
-				</form>
-				<small>Publica o que já está salvo.</small>
+		<section class="cartao">
+			<div class="linha">
+				<span class={ "selo", string(e.Status) }>{ string(e.Status) }</span>
+				<span>{ dataBR(e) } · { e.Local }</span>
+			</div>
+			<dl class="dados">
+				<dt>Pacote</dt>
+				<dd>{ pacoteBR(e) }</dd>
+				<dt>Ingresso extra</dt>
+				<dd>{ reaisOuTraco(e.PrecoExtraCentavos) } · até { inteiroOuTraco(e.LimitePorComprador) } por comprador</dd>
+				<dt>Capacidade</dt>
+				<dd>{ inteiroOuTraco(e.Capacidade) }</dd>
+				<dt>Vendas</dt>
+				<dd>{ periodoBR(e) }</dd>
+			</dl>
+			<div class="acoes">
+				if e.Status == evento.Publicado {
+					<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/links/novo")) }>Novo link de compra</a>
+				} else {
+					<span class="botao desabilitado" aria-disabled="true">Novo link de compra</span>
+				}
+				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/links")) }>Histórico de links</a>
+				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/editar")) }>Editar evento</a>
+				if e.Status == evento.Publicado {
+					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/rascunho")) }>
+						<button class="secundario" type="submit">Voltar para rascunho</button>
+					</form>
+				} else {
+					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/publicar")) }>
+						<button class="secundario" type="submit">Publicar</button>
+					</form>
+				}
+			</div>
+			if e.Status != evento.Publicado {
+				<p><small>Publique o evento para gerar links de compra. Publicar usa o que já está salvo.</small></p>
 			}
-		</div>
-		@quadroLinks(e, links)
+		</section>
+	}
+}
+
+// voltarAoEvento abre as páginas internas do evento.
+templ voltarAoEvento(e evento.Evento) {
+	<p><a href={ templ.SafeURL(caminho(e.ID, "")) }>← { e.Nome }</a></p>
+}
+
+templ paginaEditar(e evento.Evento, f evento.Formulario, erros evento.Erros) {
+	@painel("Editar evento") {
+		@voltarAoEvento(e)
 		@formulario(caminho(e.ID, ""), "Salvar alterações", f, erros)
 	}
 }

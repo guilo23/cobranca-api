@@ -183,10 +183,29 @@ func TestFluxoDeEvento(t *testing.T) {
 	if strings.Contains(corpo, "<script>x") || !strings.Contains(corpo, "Evento criado como rascunho.") {
 		t.Fatal("detalhe sem escape ou sem aviso")
 	}
+	// Visão geral: botões, sem o formulário; em rascunho, sem gerar link.
+	for _, quer := range []string{`href="` + rota + `/editar"`, `href="` + rota + `/links"`,
+		`class="botao desabilitado"`, "Publique o evento para gerar links de compra."} {
+		if !strings.Contains(corpo, quer) {
+			t.Errorf("visão geral do rascunho sem %q", quer)
+		}
+	}
+	if strings.Contains(corpo, `name="preco_pacote"`) || strings.Contains(corpo, `href="`+rota+`/links/novo"`) {
+		t.Error("visão geral com formulário ou com link para gerar link")
+	}
 
+	// Publicar incompleto e salvar com erro levam à edição, com os campos marcados.
 	resp, corpo = a.pedir(t, "POST", rota+"/publicar", nil)
-	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Obrigatório para publicar.") {
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Obrigatório para publicar.") ||
+		!strings.Contains(corpo, "Editar evento") || !strings.Contains(corpo, `name="preco_pacote"`) {
 		t.Fatalf("publicar incompleto: %d", resp.StatusCode)
+	}
+	if _, corpo = a.pedir(t, "GET", rota+"/editar", nil); !strings.Contains(corpo, `name="preco_pacote"`) {
+		t.Fatal("edição sem formulário")
+	}
+	resp, corpo = a.pedir(t, "POST", rota, url.Values{"nome": {"Festa"}, "capacidade": {"0"}})
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Editar evento") || !strings.Contains(corpo, `value="0"`) {
+		t.Fatalf("edição com erro: %d", resp.StatusCode)
 	}
 
 	dados := url.Values{
@@ -209,11 +228,24 @@ func TestFluxoDeEvento(t *testing.T) {
 			t.Errorf("lista sem %q", quer)
 		}
 	}
+	_, corpo = a.pedir(t, "GET", rota, nil)
+	for _, quer := range []string{`href="` + rota + `/links/novo"`, "R$ 100,00 (1 ingresso)", "R$ 50,00", "Voltar para rascunho"} {
+		if !strings.Contains(corpo, quer) {
+			t.Errorf("visão geral do publicado sem %q", quer)
+		}
+	}
+	if _, corpo = a.pedir(t, "GET", rota+"/links/novo", nil); !strings.Contains(corpo, "Gerar link de compra") {
+		t.Error("página de novo link sem o formulário")
+	}
+	if _, corpo = a.pedir(t, "GET", rota+"/links", nil); !strings.Contains(corpo, "Nenhum link gerado.") {
+		t.Error("histórico vazio")
+	}
 	if resp, _ = a.pedir(t, "POST", rota+"/rascunho", nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("rascunho: %d", resp.StatusCode)
 	}
 
-	for _, inexistente := range []string{"/eventos/999", "/eventos/abc"} {
+	for _, inexistente := range []string{"/eventos/999", "/eventos/abc", "/eventos/999/editar",
+		"/eventos/999/links", "/eventos/999/links/novo"} {
 		if resp, _ = a.pedir(t, "GET", inexistente, nil); resp.StatusCode != http.StatusNotFound {
 			t.Errorf("%s: %d", inexistente, resp.StatusCode)
 		}

@@ -118,6 +118,9 @@ func (s *Servidor) rotas() []rota {
 		{"GET /eventos/novo", false, s.telaNovoEvento},
 		{"POST /eventos", false, s.criarEvento},
 		{"GET /eventos/{id}", false, s.detalharEvento},
+		{"GET /eventos/{id}/editar", false, s.telaEditarEvento},
+		{"GET /eventos/{id}/links", false, s.telaHistoricoDeLinks},
+		{"GET /eventos/{id}/links/novo", false, s.telaNovoLink},
 		{"POST /eventos/{id}", false, s.atualizarEvento},
 		{"POST /eventos/{id}/publicar", false, s.publicarEvento},
 		{"POST /eventos/{id}/rascunho", false, s.despublicarEvento},
@@ -283,26 +286,22 @@ func (s *Servidor) eventoDaRota(w http.ResponseWriter, r *http.Request) (evento.
 	return e, true
 }
 
+// detalharEvento é a visão geral: dados do evento e os botões para gerar
+// link, ver o histórico de links e editar.
 func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.eventoDaRota(w, r)
 	if !ok {
 		return
 	}
-	s.mostrarDetalhe(w, r, e, e.ParaFormulario(), nil, http.StatusOK)
+	render(w, r, http.StatusOK, paginaEvento(e, s.lerRecados(r)))
 }
 
-// mostrarDetalhe monta o detalhe do evento com os links de compra.
-func (s *Servidor) mostrarDetalhe(w http.ResponseWriter, r *http.Request, e evento.Evento, f evento.Formulario, erros evento.Erros, status int) {
-	links, err := s.compra.ListarLinks(r.Context(), e.ID)
-	if err != nil {
-		falha(w, r, err)
+func (s *Servidor) telaEditarEvento(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.eventoDaRota(w, r)
+	if !ok {
 		return
 	}
-	var rc recados
-	if status == http.StatusOK {
-		rc = s.lerRecados(r)
-	}
-	render(w, r, status, paginaDetalhe(e, f, erros, rc, telaLinks{links, s.baseDosLinks(r), time.Now()}))
+	render(w, r, http.StatusOK, paginaEditar(e, e.ParaFormulario(), nil))
 }
 
 func (s *Servidor) atualizarEvento(w http.ResponseWriter, r *http.Request) {
@@ -331,9 +330,11 @@ func (s *Servidor) despublicarEvento(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Servidor) responder(w http.ResponseWriter, r *http.Request, e evento.Evento, f evento.Formulario, err error, aviso string) {
+	// Erro de validação (ao salvar ou ao publicar incompleto): a edição, com
+	// os campos marcados.
 	var erros evento.Erros
 	if errors.As(err, &erros) {
-		s.mostrarDetalhe(w, r, e, f, erros, http.StatusUnprocessableEntity)
+		render(w, r, http.StatusUnprocessableEntity, paginaEditar(e, f, erros))
 		return
 	}
 	if err != nil {

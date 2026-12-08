@@ -17,11 +17,47 @@ import (
 	"github.com/guilo23/cobranca-api/internal/visao"
 )
 
-// telaLinks é o quadro de links de compra no detalhe do evento.
+// telaLinks é o histórico de links de compra e de extras do evento.
 type telaLinks struct {
 	Links []compra.Link
 	Base  string // endereço até /comprar/
 	Agora time.Time
+}
+
+func rotaLinks(eventoID int64) string { return caminho(eventoID, "/links") }
+
+func (s *Servidor) telaHistoricoDeLinks(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.eventoDaRota(w, r)
+	if !ok {
+		return
+	}
+	links, err := s.compra.ListarLinks(r.Context(), e.ID)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaHistoricoDeLinks(e, telaLinks{links, s.baseDosLinks(r), time.Now()}, s.lerRecados(r)))
+}
+
+// telaNovoLink gera links de compra. Com ?link=, mostra o link recém-gerado
+// pronto para copiar, se ainda estiver aberto.
+func (s *Servidor) telaNovoLink(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.eventoDaRota(w, r)
+	if !ok {
+		return
+	}
+	var gerado *compra.Link
+	if id, err := strconv.ParseInt(r.URL.Query().Get("link"), 10, 64); err == nil {
+		l, err := s.compra.ObterLink(r.Context(), id)
+		switch {
+		case err == nil && l.EventoID == e.ID && l.Situacao(time.Now()) == "aberto":
+			gerado = &l
+		case err != nil && !errors.Is(err, compra.ErrNaoEncontrado):
+			falha(w, r, err)
+			return
+		}
+	}
+	render(w, r, http.StatusOK, paginaNovoLink(e, gerado, s.baseDosLinks(r), s.lerRecados(r)))
 }
 
 // baseDosLinks usa URL_PUBLICA; sem ela (ambiente local), o próprio host.
@@ -42,8 +78,12 @@ func (s *Servidor) gerarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, err = s.compra.GerarLink(r.Context(), id, r.PostFormValue("apelido"), r.PostFormValue("dias_iniciais") == "sim")
-	s.voltar(w, r, caminho(id, "#links"), err, "Link de compra gerado. Copie e envie ao comprador.")
+	l, err := s.compra.GerarLink(r.Context(), id, r.PostFormValue("apelido"), r.PostFormValue("dias_iniciais") == "sim")
+	destino := caminho(id, "/links/novo")
+	if err == nil {
+		destino += "?link=" + strconv.FormatInt(l.ID, 10)
+	}
+	s.voltar(w, r, destino, err, "Link de compra gerado. Copie e envie ao comprador.")
 }
 
 // gerarLinkDeExtras gera o link a partir da venda do pacote e leva ao quadro
@@ -61,7 +101,7 @@ func (s *Servidor) gerarLinkDeExtras(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.voltar(w, r, "/vendas", err, "")
 	default:
-		s.voltar(w, r, caminho(l.EventoID, "#links"), nil, "Link de extras gerado. Copie e envie ao comprador.")
+		s.voltar(w, r, rotaLinks(l.EventoID), nil, "Link de extras gerado. Copie e envie ao comprador.")
 	}
 }
 
@@ -76,7 +116,7 @@ func (s *Servidor) revogarLinkDeCompra(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.voltar(w, r, caminho(eventoID, "#links"), err, "Link revogado.")
+	s.voltar(w, r, rotaLinks(eventoID), err, "Link revogado.")
 }
 
 // telaDeCompra é o estado do formulário de compra.
