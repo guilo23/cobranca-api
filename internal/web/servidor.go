@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"log/slog"
@@ -34,6 +35,11 @@ const (
 	duracao      = 12 * time.Hour
 	// Envios do formulário de compra por hora, por IP e por link.
 	enviosPorHora = 10
+	// Senhas erradas no login, por IP, a cada janelaDoLogin.
+	errosDeLogin  = 10
+	janelaDoLogin = 15 * time.Minute
+	// Quanto o health check espera pelo banco.
+	esperaDaSaude = 2 * time.Second
 )
 
 type Servidor struct {
@@ -48,6 +54,7 @@ type Servidor struct {
 	pool     *pgxpool.Pool
 	links    bool // mostra o link do formulário no painel e no log
 	envios   *limitador
+	logins   *limitador
 	proxy    bool
 	publica  string // URL_PUBLICA, para montar o link de compra
 }
@@ -81,6 +88,7 @@ func Novo(pool *pgxpool.Pool, op Opcoes) *Servidor {
 		pool:     pool,
 		links:    op.MostrarLinks,
 		envios:   novoLimitador(enviosPorHora, time.Hour, time.Now),
+		logins:   novoLimitador(errosDeLogin, janelaDoLogin, time.Now),
 		proxy:    op.ProxyReverso,
 		publica:  op.URLPublica,
 	}
@@ -99,6 +107,7 @@ type rota struct {
 func (s *Servidor) rotas() []rota {
 	return []rota{
 		{"GET /static/", true, http.FileServerFS(estaticos).ServeHTTP},
+		{"GET /saude", true, s.saude},
 		{"GET /login", true, s.telaLogin},
 		{"POST /login", true, s.entrar},
 		// Do comprador; protegidas pelo token do link.
@@ -195,17 +204,40 @@ func falha(w http.ResponseWriter, r *http.Request, err error) {
 	http.Error(w, "Erro interno. Tente novamente.", http.StatusInternalServerError)
 }
 
+// saude responde ao health check: 200 com o banco respondendo, senão 503. O
+// motivo vai só para o log.
+func (s *Servidor) saude(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx, cancelar := context.WithTimeout(r.Context(), esperaDaSaude)
+	defer cancelar()
+	if err := s.pool.Ping(ctx); err != nil {
+		slog.Error("health check", "erro", err)
+		http.Error(w, "indisponível", http.StatusServiceUnavailable)
+		return
+	}
+	w.Write([]byte("ok\n"))
+}
+
 func (s *Servidor) telaLogin(w http.ResponseWriter, r *http.Request) {
 	render(w, r, http.StatusOK, paginaLogin("", ""))
 }
 
 func (s *Servidor) entrar(w http.ResponseWriter, r *http.Request) {
 	email := r.PostFormValue("email")
+	// A tentativa conta antes de conferir a senha, para tentativas simultâneas
+	// não passarem do limite, e é devolvida se a senha não estava errada. Não há
+	// limite por e-mail: qualquer um poderia trancar a conta do admin.
+	ip := ipDoVisitante(r, s.proxy)
+	if !s.logins.permitir(ip) {
+		render(w, r, http.StatusTooManyRequests, paginaLogin(email, "Muitas tentativas. Tente mais tarde."))
+		return
+	}
 	id, err := s.usuarios.Autenticar(r.Context(), email, r.PostFormValue("senha"))
 	if errors.Is(err, auth.ErrCredenciais) {
 		render(w, r, http.StatusUnauthorized, paginaLogin(email, "E-mail ou senha inválidos."))
 		return
 	}
+	s.logins.devolver(ip)
 	if err != nil {
 		falha(w, r, err)
 		return

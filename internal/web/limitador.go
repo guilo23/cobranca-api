@@ -56,6 +56,17 @@ func (l *limitador) permitir(chaves ...string) bool {
 	return true
 }
 
+// devolver desfaz a tentativa mais recente da chave: a que não deve contar.
+func (l *limitador) devolver(chave string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ts := l.tentativa[chave]; len(ts) > 1 {
+		l.tentativa[chave] = ts[:len(ts)-1]
+	} else {
+		delete(l.tentativa, chave)
+	}
+}
+
 // ipDoVisitante usa o último item de X-Forwarded-For só atrás de proxy
 // reverso; sem proxy, o cabeçalho poderia ser forjado.
 func ipDoVisitante(r *http.Request, proxyReverso bool) string {

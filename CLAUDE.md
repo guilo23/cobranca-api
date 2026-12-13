@@ -23,6 +23,7 @@ de negócio (pergunte) e só marque a fase com os testes passando.
 - `docker compose up -d --build`: aplicação e banco em contêiner
 - `docker compose run --rm app criar-usuario -email X -nome Y`
 - `docker compose run --rm app autorizar-gmail`: gera o `GMAIL_REFRESH_TOKEN`
+- `scripts/backup.sh` e `scripts/restaurar.sh ARQUIVO`: ver `docs/producao.md`
 
 ## Convenções
 

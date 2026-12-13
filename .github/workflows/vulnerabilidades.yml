@@ -1,0 +1,27 @@
+name: Vulnerabilidades
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Toda segunda, 8h em São Paulo: falhas novas aparecem sem mudança no código.
+  schedule:
+    - cron: "0 11 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

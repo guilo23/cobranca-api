@@ -21,7 +21,7 @@ Extras depois do pacote: quem tem o pacote com o 1º pagamento feito recebe do a
 - Usuários criados pelo comando `criar-usuario`, com papel admin ou portaria; não há cadastro pela web.
 - Portaria só acessa o leitor de QR e a busca por CPF, que mostra nome do titular, CPF mascarado e se o ingresso está liberado, usado ou bloqueado (sem valores nem dados do comprador).
 - Senha de 8 caracteres no mínimo e 72 bytes no máximo. Sessão de 12 horas.
-- Não há limite de tentativas de login.
+- Limite de 10 senhas erradas em 15 minutos por IP; acima disso, o login recusa até a senha certa. Login certo não conta. Não há limite por e-mail: qualquer um poderia trancar a conta do admin.
 
 ## Eventos
 - Rascunho exige só o nome e pode ter data passada; o que for preenchido precisa ser válido.
@@ -96,7 +96,7 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Casos de teste (parcela de R$ 100): 1 dia = 102,04; 30 = 103,00; 60 = 104,00; 90 = 105,00.
 - O valor é conferido pela data do pagamento informada pelo PagBank. QR pago depois da validade, parcela já quitada ou venda cancelada: registra o pagamento, não quita e gera alerta (ADR 0002).
 - Inadimplente: venda com pelo menos uma parcela em atraso; volta a parcelando só quando nenhuma estiver em atraso.
-- Cancelamento automático depois de 90 dias de atraso da parcela em atraso mais antiga ainda aberta (no 91º dia; até o 90º o link ainda cobra).
+- Cancelamento automático depois de 90 dias de atraso da parcela em atraso mais antiga ainda aberta (no 91º dia; até o 90º o link ainda cobra). Antes de cancelar, o sistema consulta no PagBank os pedidos em aberto da venda, para não perder um pagamento cujo aviso não chegou; sem resposta do PagBank, tenta de novo na próxima hora.
 - Cancelamento manual pelo admin, com motivo e confirmação, em qualquer venda ativa (pendente, aguardando titulares, aguardando pagamento, parcelando, inadimplente ou paga): invalida ingressos e links, tira os e-mails da fila, libera vagas, inativa Checkout aberto (ADR 0003). Manual ou automático, o comprador recebe um e-mail de cancelamento, sem o motivo (PENDENTE: confirmar com o cliente).
 - Reembolso: o negócio não quer devolver. PENDENTE de validação jurídica (CDC arts. 49 e 53). Feito no painel do PagBank e só registrado no sistema (valor, data, motivo).
 - Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004).
@@ -165,6 +165,36 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [ ] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [ ] 9. Visão geral, detalhe da venda, resumo do evento, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.
+
+## Lançamento
+
+### Antes de abrir
+- [ ] Deploy em produção com HTTPS, `COOKIE_SECURE=true`, `PROXY_REVERSO` conforme o servidor e `MOSTRAR_LINKS=false`
+- [ ] `PAGBANK_AMBIENTE=producao`, webhook apontando para o domínio e notificação `CHARGEBACK` habilitada
+- [ ] Gmail com o app OAuth "Em produção"; envio testado para Gmail, Outlook e iCloud (conferir spam)
+- [ ] Ensaio com dinheiro real: uma compra Pix à vista, uma Pix parcelado e uma no cartão, de valor baixo; reembolso manual pelo PagBank
+- [ ] Ensaio da portaria no celular e na internet do local do evento
+- [ ] Política de privacidade (LGPD) no formulário de compra: dados coletados, finalidade, prazo de guarda e contato
+- [ ] Usuários do painel criados só para quem precisa; senha da portaria separada da do admin
+- [ ] Manual curto para a cliente: aprovar, reenviar link, cancelar, registrar reembolso, liberar entrada, alertas
+- [ ] Combinado com a cliente: quem atende o comprador, prazo de resposta e o que é urgente (portaria parada no dia do evento)
+- [ ] Piloto com um evento pequeno ou poucos compradores, acompanhando cada venda
+
+### Dados e segurança
+- [ ] Backup diário do Postgres fora do servidor, com retenção definida
+- [ ] Restauração do backup testada antes do lançamento e depois a cada poucos meses
+- [x] Limite de tentativas de login no painel, antes de expor o sistema na internet
+- [ ] Segredos só no servidor, com acesso restrito; trocar quando alguém sair do projeto
+- [ ] `govulncheck` no CI; atualizar Go, dependências e imagem do servidor periodicamente
+- [ ] Prazo de guarda dos dados pessoais definido e aplicado após o evento
+
+### Operação
+- [ ] Health check externo avisando quando o sistema cai
+- [ ] Logs do servidor guardados por tempo suficiente para investigar um problema
+- [ ] Alguém responsável por olhar Alertas todo dia (fila do Gmail, autorização, pagamentos que não quitaram, chargebacks)
+- [ ] Conferência periódica entre os pagamentos do sistema e o extrato do PagBank
+- [ ] Agendadores conferidos após o servidor ficar fora do ar: parcelas, juros e cancelamentos recuperam o atraso
+- [ ] Deploy fora de horário de pico e nunca perto de um evento; forma de voltar à versão anterior
 
 ## Futuro
 Vários pacotes por evento. WhatsApp automático (envio do link de compra e do link de extras). Pagamento antecipado de parcelas. Cancelamento do evento inteiro. Contrato com multa por inadimplência recorrente.
