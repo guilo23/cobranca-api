@@ -1,6 +1,6 @@
 module github.com/guilo23/cobranca-api
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/a-h/templ v0.3.1118
