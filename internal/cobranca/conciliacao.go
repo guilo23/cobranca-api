@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,20 +40,34 @@ func (s *Servico) ReceberWebhook(ctx context.Context, corpo []byte) error {
 		return err
 	}
 	err := s.conciliarAviso(ctx, corpo)
+	if errors.Is(err, errAvisoAntigo) {
+		// Pede o reenvio à toa se recusado; o estado vem pela consulta do pedido.
+		slog.Info("aviso do PagBank no formato antigo, ignorado", "webhook", id)
+	}
 	if err != nil {
 		if _, e := s.pool.Exec(context.WithoutCancel(ctx),
 			"UPDATE webhooks_recebidos SET erro = $2 WHERE id = $1", id, err.Error()); e != nil {
 			slog.Error("registrar erro do webhook", "erro", e)
 		}
 	}
+	if errors.Is(err, errAvisoAntigo) {
+		return nil
+	}
 	return err
 }
+
+// errAvisoAntigo marca o aviso no formato antigo do PagBank
+// (notificationCode=...&notificationType=transaction), que não traz o pedido.
+var errAvisoAntigo = errors.New("aviso no formato antigo (notificationCode): ignorado")
 
 func (s *Servico) conciliarAviso(ctx context.Context, corpo []byte) error {
 	var aviso struct {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(corpo, &aviso); err != nil || aviso.ID == "" {
+		if v, e := url.ParseQuery(string(corpo)); e == nil && v.Get("notificationCode") != "" {
+			return errAvisoAntigo
+		}
 		return ErrCorpo
 	}
 	p, err := s.pb.ConsultarPedido(ctx, aviso.ID)
@@ -186,7 +201,8 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 		motivo = fmt.Sprintf("a venda está %s", st.Texto())
 	case tt.tipo == "pix" && pagoEm.After(tt.validoAte):
 		motivo = "o QR foi pago depois da validade"
-	case valor != tt.valor:
+	// Os juros do parcelamento no cartão são do comprador e vão para o PagBank.
+	case valor-t.JurosComprador != tt.valor:
 		motivo = fmt.Sprintf("o valor pago difere do cobrado (%s)", dinheiro.Reais(tt.valor))
 	}
 	var id int64

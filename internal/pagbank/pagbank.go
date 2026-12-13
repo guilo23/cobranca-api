@@ -70,6 +70,9 @@ type Transacao struct {
 	ValorCentavos int64
 	Pago          int64
 	Devolvido     int64
+	// Juros do parcelamento no cartão pagos pelo comprador, já somados ao
+	// valor e ao pago (amount.fees.buyer.interest.total).
+	JurosComprador int64
 }
 
 // Paga diz se houve dinheiro recebido, mesmo que depois devolvido.
@@ -99,6 +102,13 @@ type pedidoJSON struct {
 				Paid     int64 `json:"paid"`
 				Refunded int64 `json:"refunded"`
 			} `json:"summary"`
+			Fees struct {
+				Buyer struct {
+					Interest struct {
+						Total int64 `json:"total"`
+					} `json:"interest"`
+				} `json:"buyer"`
+			} `json:"fees"`
 		} `json:"amount"`
 		QRCode *struct {
 			Text string `json:"text"`
@@ -124,6 +134,7 @@ func LerPedido(corpo []byte) (Pedido, error) {
 		p.Transacoes = append(p.Transacoes, Transacao{
 			ID: c.ID, ReferenceID: c.ReferenceID, Status: c.Status, PagoEm: c.PaidAt,
 			ValorCentavos: c.Amount.Value, Pago: c.Amount.Summary.Paid, Devolvido: c.Amount.Summary.Refunded,
+			JurosComprador: c.Amount.Fees.Buyer.Interest.Total,
 		})
 		if c.QRCode != nil && p.QRTexto == "" {
 			p.QRTexto = c.QRCode.Text

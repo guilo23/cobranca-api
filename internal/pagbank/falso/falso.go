@@ -22,6 +22,8 @@ type PagBank struct {
 	// Chamada no início de cada criação (Pix ou Checkout), antes de olhar o
 	// contexto: um teste pode cancelar o contexto do comprador aqui.
 	AntesDeCriar func()
+	// Juros do parcelamento que o comprador paga no próximo Checkout.
+	JurosCartao int64
 	// Chamadas de criação de pedido Pix e de Checkout.
 	PedidosPix, Checkouts int
 	Inativados            []string
@@ -138,8 +140,10 @@ func (f *PagBank) PagarCheckout(id string, quando time.Time) pagbank.Pedido {
 	defer f.mu.Unlock()
 	ch := f.checkouts[id]
 	p := &pedido{id: f.novoID("ORDE"), ref: ch.ref}
+	valor := ch.valor + f.JurosCartao
 	p.transacao = pagbank.Transacao{ID: f.novoID("CHAR"), ReferenceID: ch.ref, Status: "PAID",
-		PagoEm: &quando, ValorCentavos: ch.valor, Pago: ch.valor}
+		PagoEm: &quando, ValorCentavos: valor, Pago: valor, JurosComprador: f.JurosCartao}
+	f.JurosCartao = 0
 	f.pedidos[p.id] = p
 	return p.publico()
 }
@@ -170,9 +174,17 @@ func (f *PagBank) Webhook(p pagbank.Pedido) []byte {
 		Paid     int64 `json:"paid"`
 		Refunded int64 `json:"refunded"`
 	}
+	type juros struct {
+		Buyer struct {
+			Interest struct {
+				Total int64 `json:"total"`
+			} `json:"interest"`
+		} `json:"buyer"`
+	}
 	type valor struct {
 		Value   int64  `json:"value"`
 		Summary resumo `json:"summary"`
+		Fees    juros  `json:"fees"`
 	}
 	type charge struct {
 		ID          string     `json:"id"`
@@ -187,8 +199,9 @@ func (f *PagBank) Webhook(p pagbank.Pedido) []byte {
 		Charges     []charge `json:"charges"`
 	}{ID: p.ID, ReferenceID: p.ReferenceID}
 	for _, t := range p.Transacoes {
-		j.Charges = append(j.Charges, charge{t.ID, t.ReferenceID, t.Status, t.PagoEm,
-			valor{t.ValorCentavos, resumo{t.Pago, t.Devolvido}}})
+		v := valor{Value: t.ValorCentavos, Summary: resumo{t.Pago, t.Devolvido}}
+		v.Fees.Buyer.Interest.Total = t.JurosComprador
+		j.Charges = append(j.Charges, charge{t.ID, t.ReferenceID, t.Status, t.PagoEm, v})
 	}
 	corpo, err := json.Marshal(j)
 	if err != nil {

@@ -142,8 +142,8 @@ usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos,
 - [x] Token de sandbox (12/12). Pix até R$ 100 é pago sozinho em segundos; o pedido e a cobrança trazem o `reference_id` enviado.
 - [ ] Conta PagBank de produção (do cliente) e chave Pix
 - [ ] Sandbox: QR vencido ainda pode ser pago (a doc diz que a cobrança Pix não paga é cancelada na validade)? Mínimo por QR? Nome do cabeçalho de idempotência (não documentado)?
-- [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? O aviso do Checkout pago traz um id que `GET /orders` aceita (ADR 0013)? Formato do aviso de `CHARGEBACK` (não documentado). Em produção, o aviso vem assinado?
-- [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank.
+- [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? O aviso do Checkout pago traz um id que `GET /orders` aceita (ADR 0013)? Formato do aviso de `CHARGEBACK` (não documentado): no estorno, o sandbox mandou também um aviso no formato antigo (`notificationCode=...&notificationType=transaction`), que é guardado e ignorado; o chargeback talvez chegue só nesse formato. Em produção, o aviso vem assinado?
+- [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank: no sandbox, os juros são do comprador (3x de R$ 60,00 = R$ 64,24). O PagBank informa esses juros à parte (`amount.fees.buyer.interest.total`), e o sistema os desconta antes de comparar o valor pago com o cobrado.
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
 - [ ] Gmail dedicado; Gmail API (escopo gmail.send; modo "Teste" expira o acesso em 7 dias: publicar em "Em produção")
 - [ ] Cliente: confirmar o e-mail de cancelamento para o comprador

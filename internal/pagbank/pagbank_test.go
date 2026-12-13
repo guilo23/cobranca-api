@@ -117,6 +117,12 @@ func TestLerPedidoPago(t *testing.T) {
 	if !tr.Paga() || tr.Devolvido != 30 || tr.PagoEm.Hour() != 10 {
 		t.Fatalf("transação = %+v", tr)
 	}
+	// Cartão em 3x com juros do comprador, como o sandbox mandou em 13/12/2026.
+	p, err = LerPedido([]byte(`{"id":"ORDE_2","charges":[{"id":"CHAR_2","status":"PAID","amount":{"value":6424,
+		"summary":{"total":6424,"paid":6424,"refunded":0},"fees":{"buyer":{"interest":{"total":424,"installments":3}}}}}]}`))
+	if err != nil || p.Transacoes[0].JurosComprador != 424 || p.Transacoes[0].Pago != 6424 {
+		t.Fatalf("pedido = %+v, erro = %v", p, err)
+	}
 	if _, err := LerPedido([]byte(`{}`)); err == nil {
 		t.Fatal("pedido sem id aceito")
 	}

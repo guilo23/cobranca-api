@@ -467,6 +467,35 @@ func TestCartaoComCheckout(t *testing.T) {
 	}
 }
 
+// Parcelado no cartão, os juros são do comprador (configuração da conta): o
+// PagBank cobra a mais e informa os juros à parte. A parcela quita.
+func TestCartaoParceladoComJurosDoComprador(t *testing.T) {
+	a := montar(t)
+	id, token := a.venda("cartao", 0, 1)
+	a.pagar(token)
+	a.pb.JurosCartao = 424
+	if err := a.svc.ReceberWebhook(context.Background(),
+		a.pb.Webhook(a.pb.PagarCheckout("CHEC_0001", inicio.Add(time.Hour)))); err != nil {
+		t.Fatal(err)
+	}
+	if a.status(id) != "paga" || a.pagamentos() != "10424:true:" {
+		t.Fatalf("status = %s, pagamentos = %s, alertas = %s", a.status(id), a.pagamentos(), a.alertas())
+	}
+}
+
+// O PagBank também manda avisos no formato antigo (notificationCode), sem o
+// pedido: são guardados e ignorados, sem pedir reenvio.
+func TestAvisoNoFormatoAntigoIgnorado(t *testing.T) {
+	a := montar(t)
+	corpo := []byte("notificationCode=35286B-EEBCF3BCF379-1AA4C7AF87CD-1846E0&notificationType=transaction")
+	if err := a.svc.ReceberWebhook(context.Background(), corpo); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.texto("SELECT erro FROM webhooks_recebidos"); !strings.Contains(got, "formato antigo") {
+		t.Fatalf("erro = %q", got)
+	}
+}
+
 func TestVendaEncerradaDesligaLinkEInativaCheckout(t *testing.T) {
 	a := montar(t)
 	id, token := a.venda("cartao", 0, 1)
