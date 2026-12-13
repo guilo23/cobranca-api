@@ -83,8 +83,9 @@ func TestCheckInsSimultaneosDoMesmoIngresso(t *testing.T) {
 	a := montar(t)
 	id := *a.linhas(a.paga(1))[0].IngressoID
 	a.portaria()
-	// Segura o ingresso até haver várias tentativas esperando por ele: sem a
-	// trava, todas já o teriam lido como liberado.
+	// Segura o ingresso até as duas tentativas esperarem por ele: sem a trava,
+	// ambas já o teriam lido como liberado. São só duas porque o pool pode ter
+	// apenas 4 conexões: esta, as delas e a da consulta abaixo.
 	tx, err := a.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +97,7 @@ func TestCheckInsSimultaneosDoMesmoIngresso(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	entraram := 0
-	for range 3 {
+	for range 2 {
 		wg.Go(func() {
 			e, err := a.ingressos.RegistrarEntrada(ctx, 1, id, 1, ingresso.PorQR)
 			mu.Lock()
@@ -111,7 +112,7 @@ func TestCheckInsSimultaneosDoMesmoIngresso(t *testing.T) {
 		})
 	}
 	for prazo := time.Now().Add(10 * time.Second); a.texto(`SELECT count(*)::text FROM pg_stat_activity
-		WHERE datname = current_database() AND wait_event_type = 'Lock'`) != "3"; time.Sleep(10 * time.Millisecond) {
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`) != "2"; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(prazo) {
 			t.Fatal("os check-ins não esperaram")
 		}
