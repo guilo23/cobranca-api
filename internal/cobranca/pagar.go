@@ -21,6 +21,8 @@ const (
 	validadeCheckout = 24 * time.Hour
 	// Checkout que vence antes disso não é reaproveitado.
 	folgaCheckout = 30 * time.Minute
+	// QR criado a menos disso da meia-noite vale também o dia seguinte (ADR 0014).
+	folgaQR = time.Hour
 )
 
 // Destino é o que a página do link mostra.
@@ -41,6 +43,16 @@ func fimDoDia(t time.Time) time.Time {
 	return time.Date(a, m, d, 23, 59, 59, 0, evento.Fuso)
 }
 
+// validadeDoQR é até quando vale um QR Pix pedido agora: o fim do dia ou,
+// na última hora dele, o fim do dia seguinte (ADR 0014).
+func validadeDoQR(agora time.Time) time.Time {
+	a, m, d := agora.In(evento.Fuso).Date()
+	if meiaNoite := time.Date(a, m, d+1, 0, 0, 0, 0, evento.Fuso); meiaNoite.Sub(agora) < folgaQR {
+		return fimDoDia(meiaNoite)
+	}
+	return fimDoDia(agora)
+}
+
 type dadosDaParcela struct {
 	parcelaID, vendaID int64
 	metodo             string
@@ -52,7 +64,7 @@ type dadosDaParcela struct {
 	quitada            bool
 }
 
-// Pagar devolve o QR do dia ou o Checkout válido da parcela do token,
+// Pagar devolve o QR ainda em uso ou o Checkout válido da parcela do token,
 // criando um no PagBank só se ainda não houver.
 //
 // Tudo corre numa transação só, que trava a parcela: quem espera a trava já
@@ -80,6 +92,13 @@ func (s *Servico) Pagar(ctx context.Context, token string) (Destino, error) {
 		return Destino{}, err
 	} else if achou {
 		return d, tx.Commit(ctx)
+	}
+	// Passados os 90 dias, a venda só espera o QR já criado vencer para ser
+	// cancelada: um QR novo adiaria o cancelamento sem fim.
+	if passou, err := passouDoPrazo(ctx, tx, p.vendaID, encargos.Data(agora)); err != nil {
+		return Destino{}, err
+	} else if passou {
+		return Destino{}, ErrLinkInvalido
 	}
 	if s.pb == nil {
 		return Destino{}, ErrIndisponivel
@@ -136,14 +155,15 @@ func lerParcela(ctx context.Context, tx pgx.Tx, h []byte) (dadosDaParcela, error
 	return p, err
 }
 
-// reaproveitar procura o QR do dia, com o mesmo valor, ou um Checkout ainda válido.
+// reaproveitar procura um QR com a mesma validade de um criado agora, ou um
+// Checkout ainda válido. O QR estendido na última hora da véspera mantém o
+// valor de quando foi criado, sem o encargo do dia a mais (ADR 0014).
 func reaproveitar(ctx context.Context, tx pgx.Tx, p dadosDaParcela, agora time.Time, d *Destino) (bool, error) {
 	var err error
 	if p.metodo == "pix" {
-		err = tx.QueryRow(ctx, `SELECT qr_texto, valido_ate FROM pedidos_pagbank
-			WHERE parcela_id = $1 AND tipo = 'pix' AND qr_texto IS NOT NULL AND valido_ate > $2
-				AND valido_ate <= $3 AND valor_centavos = $4
-			ORDER BY id DESC LIMIT 1`, p.parcelaID, agora, fimDoDia(agora), d.ValorCentavos).Scan(&d.QRTexto, &d.ValidoAte)
+		err = tx.QueryRow(ctx, `SELECT qr_texto, valido_ate, valor_centavos FROM pedidos_pagbank
+			WHERE parcela_id = $1 AND tipo = 'pix' AND qr_texto IS NOT NULL AND valido_ate = $2
+			ORDER BY id DESC LIMIT 1`, p.parcelaID, validadeDoQR(agora)).Scan(&d.QRTexto, &d.ValidoAte, &d.ValorCentavos)
 	} else {
 		err = tx.QueryRow(ctx, `SELECT link_checkout, valido_ate FROM pedidos_pagbank
 			WHERE parcela_id = $1 AND tipo = 'checkout' AND link_checkout IS NOT NULL
@@ -171,7 +191,7 @@ func (s *Servico) urlWebhook() string {
 // PagBank. Se o processo morrer antes do commit, a tentativa se perde, mas o
 // comprador também não viu o QR nem o Checkout dela. err é erro do banco.
 func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcela, token string, agora time.Time, d *Destino) (errPB, err error) {
-	tipo, validade := "pix", fimDoDia(agora)
+	tipo, validade := "pix", validadeDoQR(agora)
 	if p.metodo == "cartao" {
 		tipo, validade = "checkout", agora.Add(validadeCheckout)
 	}

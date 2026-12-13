@@ -187,7 +187,7 @@ func TestMesmoQRReaproveitadoNoDia(t *testing.T) {
 		wg.Go(func() { qrs[i] = a.pagar(token).QRTexto })
 	}
 	wg.Wait()
-	a.em(inicio.Add(13*time.Hour + 59*time.Minute)) // 23:59
+	a.em(inicio.Add(12*time.Hour + 59*time.Minute)) // 22:59
 	d := a.pagar(token)
 	for _, qr := range qrs {
 		if qr != d.QRTexto {

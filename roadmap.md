@@ -9,7 +9,7 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 4. E-mail com formulário: nome e CPF de cada titular
 5. Cobrança: e-mail com um link de pagamento fixo por parcela (ADR 0001). O pedido no PagBank só é criado quando o comprador abre o link.
    - Cartão: o link redireciona para um Checkout (24h; parcelamento escolhido na página); vencido, cria outro.
-   - Pix à vista: QR da API de Pedidos com o valor do dia, válido até 23:59; reaproveitado no mesmo dia.
+   - Pix à vista: QR da API de Pedidos com o valor do dia, válido até 23:59; reaproveitado no mesmo dia. Criado na última hora do dia, vale até 23:59 do dia seguinte, com o mesmo valor (ADR 0014).
    - Pix parcelado: parcela 1 na hora; as demais, um e-mail com o link 7 dias antes de cada vencimento (ADR 0008).
 6. Webhook confirma o pagamento; uma consulta periódica dos pedidos em aberto recupera webhook perdido.
 7. Após o 1º pagamento: um PDF por ingresso, em e-mails separados, só para o comprador
@@ -96,7 +96,7 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Casos de teste (parcela de R$ 100): 1 dia = 102,04; 30 = 103,00; 60 = 104,00; 90 = 105,00.
 - O valor é conferido pela data do pagamento informada pelo PagBank. QR pago depois da validade, parcela já quitada ou venda cancelada: registra o pagamento, não quita e gera alerta (ADR 0002).
 - Inadimplente: venda com pelo menos uma parcela em atraso; volta a parcelando só quando nenhuma estiver em atraso.
-- Cancelamento automático depois de 90 dias de atraso da parcela em atraso mais antiga ainda aberta (no 91º dia; até o 90º o link ainda cobra). Antes de cancelar, o sistema consulta no PagBank os pedidos em aberto da venda, para não perder um pagamento cujo aviso não chegou; sem resposta do PagBank, tenta de novo na próxima hora.
+- Cancelamento automático depois de 90 dias de atraso da parcela em atraso mais antiga ainda aberta (no 91º dia; até o 90º o link ainda cobra). Antes de cancelar, o sistema consulta no PagBank os pedidos em aberto da venda, para não perder um pagamento cujo aviso não chegou; sem resposta do PagBank, tenta de novo na próxima hora. Se houver um QR ainda válido, criado na última hora do 90º dia, espera ele vencer; no 91º dia o link não gera QR novo (ADR 0014).
 - Cancelamento manual pelo admin, com motivo e confirmação, em qualquer venda ativa (pendente, aguardando titulares, aguardando pagamento, parcelando, inadimplente ou paga): invalida ingressos e links, tira os e-mails da fila, libera vagas, inativa Checkout aberto (ADR 0003). Manual ou automático, o comprador recebe um e-mail de cancelamento, sem o motivo (PENDENTE: confirmar com o cliente).
 - Reembolso: o negócio não quer devolver. PENDENTE de validação jurídica (CDC arts. 49 e 53). Feito no painel do PagBank e só registrado no sistema (valor, data, motivo).
 - Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004).

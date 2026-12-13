@@ -471,3 +471,102 @@ func TestPagamentoFeitoAntesDaParadaEvitaOCancelamento(t *testing.T) {
 		t.Fatalf("status = %s, pagamentos = %s, alertas = %s", a.status(id), a.pagamentos(), a.alertas())
 	}
 }
+
+func as(a int, m time.Month, d, h, min int) time.Time {
+	return time.Date(a, m, d, h, min, 0, 0, evento.Fuso)
+}
+
+// Na última hora do vencimento, o QR vale até o fim do dia seguinte, com o
+// mesmo valor, e quita a parcela (ADR 0014).
+func TestQRDaUltimaHoraValeNoDiaSeguinte(t *testing.T) {
+	a := montar(t)
+	id, token := a.venda("pix", 2, 1) // 5000 cada; 2ª vence 10/02
+	a.pagarAgora(token)
+	a.em(dia(2030, 2, 3))
+	a.processar()
+	link := a.tokenDaParcela(id, 2)
+
+	a.em(as(2030, 2, 10, 23, 0)) // falta 1 hora exata: ainda o QR do dia
+	doDia := a.pagar(link)
+	if !doDia.ValidoAte.Equal(time.Date(2030, 2, 10, 23, 59, 59, 0, evento.Fuso)) {
+		t.Fatalf("23:00: validade = %v", doDia.ValidoAte)
+	}
+	a.em(as(2030, 2, 10, 23, 1))
+	estendido := a.pagar(link)
+	if estendido.QRTexto == doDia.QRTexto || estendido.ValorCentavos != 5000 ||
+		!estendido.ValidoAte.Equal(time.Date(2030, 2, 11, 23, 59, 59, 0, evento.Fuso)) {
+		t.Fatalf("23:01: %+v", estendido)
+	}
+	pedido := a.ultimoPedido().ID
+
+	// O mesmo QR na mesma hora, depois do último segundo do dia e no dia
+	// seguinte, sem encargo.
+	for _, quando := range []time.Time{as(2030, 2, 10, 23, 58),
+		time.Date(2030, 2, 10, 23, 59, 59, 5e8, evento.Fuso), as(2030, 2, 11, 0, 0), as(2030, 2, 11, 22, 59)} {
+		a.em(quando)
+		d := a.pagar(link)
+		if d.QRTexto != estendido.QRTexto || d.ValorCentavos != 5000 {
+			t.Fatalf("%v: %+v", quando, d)
+		}
+		if qr, err := a.svc.QRTexto(context.Background(), link); err != nil || qr != d.QRTexto {
+			t.Fatalf("%v: imagem com outro QR: %v", quando, err)
+		}
+	}
+
+	// Na última hora do dia seguinte, já é outro, com o valor desse dia.
+	a.em(as(2030, 2, 11, 23, 30))
+	if d := a.pagar(link); d.QRTexto == estendido.QRTexto || d.ValorCentavos != 5102 { // 5000 + 100 + 1,67
+		t.Fatalf("última hora do dia seguinte: %+v", d)
+	}
+
+	// Pago no dia seguinte, dentro da validade: quita, sem diferença de valor.
+	a.conciliar(a.pb.Pagar(pedido, as(2030, 2, 11, 22, 0)))
+	if a.status(id) != "paga" || !strings.HasSuffix(a.pagamentos(), "5000:true:") {
+		t.Fatalf("status = %s, pagamentos = %s", a.status(id), a.pagamentos())
+	}
+}
+
+// O QR criado na última hora do 90º dia adia o cancelamento até vencer, e só
+// ele: no 91º dia o link não cria outro.
+func TestCancelamentoEsperaOQRValido(t *testing.T) {
+	for _, paga := range []bool{false, true} {
+		t.Run("paga="+strconv.FormatBool(paga), func(t *testing.T) {
+			a := montar(t)
+			id, token := a.venda("pix", 3, 1) // 2ª vence 10/02; 3ª, 10/03
+			a.pagarAgora(token)
+			a.em(dia(2030, 3, 5))
+			a.processar()
+			link, outra := a.tokenDaParcela(id, 2), a.tokenDaParcela(id, 3)
+
+			a.em(as(2030, 5, 11, 23, 30)) // 90 dias
+			qr := a.pagar(link).QRTexto
+			pedido := a.ultimoPedido().ID
+
+			a.em(as(2030, 5, 12, 0, 10)) // 91 dias
+			a.processar()
+			if a.status(id) != "inadimplente" {
+				t.Fatalf("91º dia com QR válido: %s", a.status(id))
+			}
+			if d := a.pagar(link); d.QRTexto != qr {
+				t.Fatal("91º dia: outro QR")
+			}
+			if _, err := a.svc.Pagar(context.Background(), outra); !errors.Is(err, cobranca.ErrLinkInvalido) {
+				t.Fatalf("91º dia criou QR para outra parcela: %v", err)
+			}
+			a.em(as(2030, 5, 12, 23, 30))
+			if _, err := a.svc.Pagar(context.Background(), link); !errors.Is(err, cobranca.ErrLinkInvalido) {
+				t.Fatalf("última hora do 91º dia estendeu de novo: %v", err)
+			}
+			quer := "cancelada"
+			if paga { // sem webhook: a consulta vê antes de cancelar
+				a.pb.Pagar(pedido, a.relogio())
+				quer = "inadimplente" // a 3ª segue em atraso, há menos de 90 dias
+			}
+			a.em(as(2030, 5, 13, 0, 10))
+			a.processar()
+			if a.status(id) != quer {
+				t.Fatalf("depois de vencido: %s; quer %s", a.status(id), quer)
+			}
+		})
+	}
+}

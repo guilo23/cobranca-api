@@ -219,8 +219,18 @@ func (s *Servico) alertarSemEmail(ctx context.Context, hoje time.Time) error {
 	return err
 }
 
+// passouDoPrazo diz se a venda tem parcela aberta com mais de 90 dias de atraso.
+func passouDoPrazo(ctx context.Context, tx pgx.Tx, vendaID int64, hoje time.Time) (passou bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
+		WHERE c.venda_id = $1 AND p.quitada_em IS NULL AND p.vencimento < $2::date - $3::int)`,
+		vendaID, hoje, diasAteCancelar).Scan(&passou)
+	return passou, err
+}
+
 // cancelarPorAtraso cancela a venda cuja parcela aberta mais antiga passou de
-// 90 dias de atraso.
+// 90 dias de atraso. Com um QR ainda válido (criado na última hora do 90º
+// dia), espera ele vencer (ADR 0014). Pagar trava a venda ao criar o QR, e
+// aqui ela já está travada: nenhum QR escapa.
 func (s *Servico) cancelarPorAtraso(ctx context.Context, tx pgx.Tx, vendaID int64, hoje time.Time) error {
 	var numero int
 	var vencimento time.Time
@@ -232,6 +242,16 @@ func (s *Servico) cancelarPorAtraso(ctx context.Context, tx pgx.Tx, vendaID int6
 	}
 	if err != nil {
 		return err
+	}
+	var qrValido bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pedidos_pagbank pp
+		JOIN parcelas p ON p.id = pp.parcela_id JOIN cobrancas c ON c.id = p.cobranca_id
+		WHERE c.venda_id = $1 AND pp.tipo = 'pix' AND pp.qr_texto IS NOT NULL
+			AND pp.encerrado_em IS NULL AND pp.valido_ate > $2)`, vendaID, s.agora()).Scan(&qrValido); err != nil {
+		return err
+	}
+	if qrValido {
+		return nil
 	}
 	motivo := fmt.Sprintf("Cancelada automaticamente: a parcela %d, vencida em %s, passou de %d dias de atraso.",
 		numero, vencimento.Format("02/01/2006"), diasAteCancelar)

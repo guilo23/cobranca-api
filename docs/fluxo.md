@@ -41,7 +41,7 @@ flowchart TD
     subgraph PAG["5. Pagamento (link fixo por parcela)"]
         K --> L{"Comprador abre /pagar/token<br/>método da venda"}
         L -- cartão --> M["Checkout PagBank (24h)<br/>vencido: cria outro"]
-        L -- Pix --> N["QR da API de Pedidos<br/>valor do dia, válido até 23:59<br/>reaproveitado no mesmo dia"]
+        L -- Pix --> N["QR da API de Pedidos<br/>valor do dia, válido até 23:59<br/>(na última hora, até o dia seguinte)<br/>reaproveitado enquanto vale"]
         M --> O["Comprador paga"]
         N --> O
         O --> P{"Confirmação<br/>webhook com assinatura verificada<br/>ou consulta a cada 5 min"}
