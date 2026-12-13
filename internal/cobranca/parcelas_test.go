@@ -12,6 +12,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/pagbank"
 	"github.com/guilo23/cobranca-api/internal/venda"
 )
 
@@ -388,5 +389,85 @@ func TestCancelarPacoteCancelaOsExtras(t *testing.T) {
 	if got := a.texto(`SELECT string_agg(venda_id::text, ' ' ORDER BY venda_id) FROM emails
 		WHERE tipo = 'cancelamento'`); got != fmt.Sprintf("%d %d %d %d", pacote, pendente, paga, sozinha) {
 		t.Fatalf("avisos = %s", got)
+	}
+}
+
+// Servidor parado do meio do mês até depois do vencimento: a volta recupera
+// inadimplência, links e encargos, uma vez só.
+func TestRecuperaDepoisDeDiasParado(t *testing.T) {
+	a := montar(t)
+	id, token := a.venda("pix", 3, 1) // vencem 10/02 e 10/03
+	a.pagarAgora(token)
+
+	a.em(dia(2030, 3, 5)) // parado desde 15/01: 2ª com 23 dias de atraso, 3ª a 5 dias
+	a.processar()
+	a.processar()
+	if a.status(id) != "inadimplente" {
+		t.Fatalf("status = %s", a.status(id))
+	}
+	if got := a.texto(`SELECT string_agg(parcela || ':' || status, ' ' ORDER BY parcela) FROM emails
+		WHERE tipo = 'pagamento' AND parcela > 1`); got != "2:pendente 3:pendente" {
+		t.Fatalf("e-mails = %s", got)
+	}
+	if n := strings.Count(a.alertas(), "não saiu até o vencimento"); n != 1 {
+		t.Fatalf("alertas = %s", a.alertas())
+	}
+	// 3333 + 2% (66,66) + 23 dias de 1% ao mês (25,55) = 3425,21 → 3426
+	if d := a.pagar(a.tokenDaParcela(id, 2)); d.Numero != 2 || d.ValorCentavos != 3426 {
+		t.Fatalf("destino = %+v", d)
+	}
+}
+
+// Servidor parado até passar dos 90 dias: cancela uma vez, com um e-mail só.
+func TestRecuperaCancelamentoDepoisDeParado(t *testing.T) {
+	a := montar(t)
+	id, token := a.venda("pix", 2, 1) // 2ª vence 10/02
+	a.pagarAgora(token)
+	a.em(dia(2030, 2, 3))
+	a.processar()
+	if _, err := a.pool.Exec(context.Background(), `UPDATE emails SET status = 'enviado', enviado_em = now(),
+		token = NULL`); err != nil {
+		t.Fatal(err)
+	}
+
+	a.em(dia(2030, 6, 1))
+	a.processar()
+	a.processar()
+	if a.status(id) != "cancelada" {
+		t.Fatalf("status = %s", a.status(id))
+	}
+	if got := a.texto("SELECT count(*)::text FROM emails WHERE tipo = 'cancelamento'"); got != "1" {
+		t.Fatalf("e-mails de cancelamento = %s", got)
+	}
+}
+
+// Pagou no 90º dia e o servidor caiu antes do aviso. Na volta, no 91º, o
+// pagamento é visto antes de cancelar; sem resposta do PagBank, não cancela.
+func TestPagamentoFeitoAntesDaParadaEvitaOCancelamento(t *testing.T) {
+	a := montar(t)
+	id, token := a.venda("pix", 2, 1) // 2ª vence 10/02
+	a.pagarAgora(token)
+	a.em(dia(2030, 2, 3))
+	a.processar()
+	link := a.tokenDaParcela(id, 2)
+
+	a.em(dia(2030, 5, 11)) // 90 dias
+	a.processar()
+	a.pagar(link)
+	pedido := a.ultimoPedido().ID
+	a.pb.Pagar(pedido, a.relogio()) // sem webhook
+
+	a.em(dia(2030, 5, 12))
+	a.pb.ForaDoAr = true
+	if err := a.svc.ProcessarParcelas(context.Background()); !errors.Is(err, pagbank.ErrSemResposta) {
+		t.Fatalf("erro = %v", err)
+	}
+	if a.status(id) != "inadimplente" {
+		t.Fatalf("PagBank fora do ar: %s", a.status(id))
+	}
+	a.pb.ForaDoAr = false
+	a.processar()
+	if a.status(id) != "paga" {
+		t.Fatalf("status = %s, pagamentos = %s, alertas = %s", a.status(id), a.pagamentos(), a.alertas())
 	}
 }

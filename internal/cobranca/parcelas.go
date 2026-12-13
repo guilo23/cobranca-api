@@ -89,7 +89,7 @@ func (s *Servico) ProcessarParcelas(ctx context.Context) error {
 			WHERE p.numero > 1 AND p.vencimento IS NULL AND v.dia_pagamento IS NOT NULL
 				AND v.status IN ('parcelando', 'inadimplente')
 				AND EXISTS (SELECT 1 FROM parcelas um WHERE um.cobranca_id = c.id AND um.numero = 1
-					AND um.quitada_em IS NOT NULL)`, nil, func(tx pgx.Tx, id int64, _ venda.Status) error {
+					AND um.quitada_em IS NOT NULL)`, nil, nil, func(tx pgx.Tx, id int64, _ venda.Status) error {
 			return definirVencimentos(ctx, tx, id)
 		}),
 		s.atualizarInadimplencia(ctx, hoje),
@@ -97,6 +97,10 @@ func (s *Servico) ProcessarParcelas(ctx context.Context) error {
 			AND EXISTS (SELECT 1 FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
 				WHERE c.venda_id = v.id AND p.quitada_em IS NULL AND p.vencimento < $1::date - $2::int)`,
 			[]any{hoje, diasAteCancelar},
+			// O aviso de um pagamento feito no prazo pode ter se perdido (servidor
+			// fora do ar): consulta o PagBank antes de cancelar. Se a consulta
+			// falhar, a venda fica para a próxima execução.
+			s.consultarVenda,
 			func(tx pgx.Tx, id int64, st venda.Status) error {
 				if st != venda.Inadimplente {
 					return nil
@@ -109,8 +113,10 @@ func (s *Servico) ProcessarParcelas(ctx context.Context) error {
 }
 
 // cadaVenda roda f, numa transação com a venda travada, para cada venda da
-// consulta. Um erro numa venda não impede as outras.
+// consulta. Um erro numa venda não impede as outras. antes, se houver, roda
+// fora da transação; com erro, f não roda para essa venda.
 func (s *Servico) cadaVenda(ctx context.Context, consulta string, args []any,
+	antes func(ctx context.Context, vendaID int64) error,
 	f func(tx pgx.Tx, vendaID int64, st venda.Status) error) error {
 	linhas, err := s.pool.Query(ctx, consulta, args...)
 	if err != nil {
@@ -122,6 +128,12 @@ func (s *Servico) cadaVenda(ctx context.Context, consulta string, args []any,
 	}
 	var erros []error
 	for _, id := range ids {
+		if antes != nil {
+			if err := antes(ctx, id); err != nil {
+				erros = append(erros, fmt.Errorf("venda %d: %w", id, err))
+				continue
+			}
+		}
 		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			st, _, err := travarVenda(ctx, tx, id)
 			if err != nil {
@@ -295,7 +307,8 @@ func (s *Servico) cancelarUma(ctx context.Context, tx pgx.Tx, vendaID int64, mot
 }
 
 // AgendarParcelas roda ProcessarParcelas ao iniciar e a cada intervalo, até o
-// contexto acabar. Não depende do PagBank.
+// contexto acabar. Só o cancelamento por atraso consulta o PagBank, e só se
+// ele estiver configurado.
 func (s *Servico) AgendarParcelas(ctx context.Context, intervalo time.Duration) {
 	relogio := time.NewTicker(intervalo)
 	defer relogio.Stop()

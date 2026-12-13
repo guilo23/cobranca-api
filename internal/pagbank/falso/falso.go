@@ -24,6 +24,8 @@ type PagBank struct {
 	AntesDeCriar func()
 	// Juros do parcelamento que o comprador paga no próximo Checkout.
 	JurosCartao int64
+	// Se verdadeiro, as consultas de pedido ficam sem resposta.
+	ForaDoAr bool
 	// Chamadas de criação de pedido Pix e de Checkout.
 	PedidosPix, Checkouts int
 	Inativados            []string
@@ -83,6 +85,9 @@ func (p *pedido) publico() pagbank.Pedido {
 func (f *PagBank) ConsultarPedido(_ context.Context, id string) (pagbank.Pedido, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.ForaDoAr {
+		return pagbank.Pedido{}, fmt.Errorf("%w: timeout", pagbank.ErrSemResposta)
+	}
 	p, ok := f.pedidos[id]
 	if !ok {
 		return pagbank.Pedido{}, pagbank.Erro("pedido não encontrado")

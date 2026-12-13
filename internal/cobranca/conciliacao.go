@@ -249,11 +249,23 @@ func alertar(ctx context.Context, tx pgx.Tx, vendaID int64, msg string) error {
 // ConsultarAbertos recupera webhooks perdidos: consulta os pedidos Pix ainda
 // abertos até um dia depois da validade do QR.
 func (s *Servico) ConsultarAbertos(ctx context.Context) error {
+	return s.consultarAbertos(ctx, nil)
+}
+
+// consultarVenda faz o mesmo só com os pedidos de uma venda.
+func (s *Servico) consultarVenda(ctx context.Context, vendaID int64) error {
+	return s.consultarAbertos(ctx, &vendaID)
+}
+
+// consultarAbertos consulta os pedidos da venda ou, com nil, de todas.
+func (s *Servico) consultarAbertos(ctx context.Context, vendaID *int64) error {
 	if s.pb == nil {
 		return nil
 	}
-	linhas, err := s.pool.Query(ctx, `SELECT id, pagbank_id, valido_ate FROM pedidos_pagbank
-		WHERE tipo = 'pix' AND pagbank_id IS NOT NULL AND encerrado_em IS NULL ORDER BY id`)
+	linhas, err := s.pool.Query(ctx, `SELECT pp.id, pp.pagbank_id, pp.valido_ate FROM pedidos_pagbank pp
+		JOIN parcelas pa ON pa.id = pp.parcela_id JOIN cobrancas c ON c.id = pa.cobranca_id
+		WHERE pp.tipo = 'pix' AND pp.pagbank_id IS NOT NULL AND pp.encerrado_em IS NULL
+			AND ($1::bigint IS NULL OR c.venda_id = $1) ORDER BY pp.id`, vendaID)
 	if err != nil {
 		return err
 	}
