@@ -1,6 +1,7 @@
 package email
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -329,5 +330,60 @@ func TestTextosDaParcelaEDoCancelamento(t *testing.T) {
 	if assunto != "Compra cancelada: Festa" || !strings.Contains(texto, "Sua compra de 2 ingressos para Festa foi cancelada.") ||
 		strings.Contains(texto, "http") || !strings.Contains(html, "foi cancelada") {
 		t.Fatalf("cancelamento: %q\n%s", assunto, texto)
+	}
+}
+
+func TestGmailEnviaAnexo(t *testing.T) {
+	g := montarGoogle(t)
+	m := mensagem
+	conteudo := bytes.Repeat([]byte{0, 1, 2, 250, '\n', '.'}, 500)
+	m.Anexos = []Anexo{{Nome: "ingresso-7.pdf", Tipo: "application/pdf", Conteudo: conteudo}}
+	if err := g.gmail.Enviar(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	for l := range strings.Lines(string(g.ultimo)) {
+		if len(l) > 200 {
+			t.Fatalf("linha de %d bytes", len(l))
+		}
+	}
+	lida, err := mail.ReadMessage(bytes.NewReader(g.ultimo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tipo, params, err := mime.ParseMediaType(lida.Header.Get("Content-Type"))
+	if err != nil || tipo != "multipart/mixed" {
+		t.Fatalf("Content-Type: %s %v", tipo, err)
+	}
+	partes := multipart.NewReader(lida.Body, params["boundary"])
+	textos, err := partes.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tipo, params, err = mime.ParseMediaType(textos.Header.Get("Content-Type"))
+	if err != nil || tipo != "multipart/alternative" {
+		t.Fatalf("1ª parte: %s %v", tipo, err)
+	}
+	dentro := multipart.NewReader(textos, params["boundary"])
+	for _, quer := range []string{"Olá, Ana!", "<p>Olá</p>"} {
+		p, err := dentro.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := io.ReadAll(p); !strings.Contains(string(b), quer) {
+			t.Fatalf("texto = %q", b)
+		}
+	}
+	anexo, err := partes.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if anexo.FileName() != "ingresso-7.pdf" || anexo.Header.Get("Content-Type") != "application/pdf" {
+		t.Fatalf("anexo: %v", anexo.Header)
+	}
+	if b, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, anexo)); err != nil || !bytes.Equal(b, conteudo) {
+		t.Fatalf("conteúdo do anexo mudou: %d bytes, %v", len(b), err)
+	}
+	if _, err := partes.NextPart(); !errors.Is(err, io.EOF) {
+		t.Fatalf("parte a mais: %v", err)
 	}
 }

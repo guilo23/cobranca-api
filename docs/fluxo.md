@@ -53,7 +53,7 @@ flowchart TD
     %% ---------- Pós 1º pagamento ----------
     Q -->|"à vista (Pix 1x ou cartão)"| PAGA["<b>paga</b>"]
     Q -->|"1ª parcela do Pix parcelado"| R["<b>parcelando</b>"]
-    Q -.->|"após o 1º pagamento"| T["PDF de cada ingresso por e-mail<br/>ao comprador (Fase 7)"]
+    Q -.->|"após o 1º pagamento"| T["PDF de cada ingresso por e-mail<br/>ao comprador, com QR de uso único"]
 
     %% ---------- Parcelas ----------
     subgraph PARC["6. Parcelas 2 em diante (Fase 6)"]
@@ -65,7 +65,7 @@ flowchart TD
         W -- sim --> PAGA
         V -- não --> Y["<b>inadimplente</b><br/>ingressos da venda bloqueados<br/>multa 2% + juros 1% a.m. pro rata"]
         Y -->|"paga com o valor do dia e<br/>nenhuma parcela em atraso"| R
-        Y -->|"3 meses desde a parcela<br/>mais antiga em atraso"| X4["<b>cancelada</b><br/>invalida ingressos e links, libera vagas"]
+        Y -->|"mais de 90 dias da parcela<br/>mais antiga em atraso"| X4["<b>cancelada</b><br/>invalida ingressos e links, libera vagas"]
     end
 
     %% ---------- Portaria ----------

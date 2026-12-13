@@ -13,6 +13,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
 	"github.com/guilo23/cobranca-api/internal/encargos"
+	"github.com/guilo23/cobranca-api/internal/ingresso"
 	"github.com/guilo23/cobranca-api/internal/pagbank"
 	"github.com/guilo23/cobranca-api/internal/venda"
 )
@@ -223,9 +224,13 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 	if _, err := tx.Exec(ctx, "UPDATE parcelas SET quitada_em = $2 WHERE id = $1", tt.parcelaID, pagoEm); err != nil {
 		return 0, err
 	}
-	// A 1ª parcela quitada define o calendário das demais (ADR 0006 e 0011).
+	// A 1ª parcela quitada define o calendário das demais (ADR 0006 e 0011) e
+	// emite os ingressos.
 	if numero == 1 {
 		if err := definirVencimentos(ctx, tx, tt.vendaID); err != nil {
+			return 0, err
+		}
+		if err := ingresso.Emitir(ctx, tx, tt.vendaID, s.agora()); err != nil {
 			return 0, err
 		}
 	}

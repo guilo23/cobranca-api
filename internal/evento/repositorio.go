@@ -102,10 +102,31 @@ func (s *Servico) Atualizar(ctx context.Context, id int64, f Formulario) error {
 		if len(erros) > 0 {
 			return erros
 		}
+		mudou := e.Local != novo.Local || (e.Data == nil) != (novo.Data == nil) ||
+			e.Data != nil && !e.Data.Equal(*novo.Data)
 		novo.ID, novo.Status = e.ID, e.Status
 		*e = novo
-		return nil
+		if !mudou {
+			return nil
+		}
+		return alertarPDFs(ctx, tx, novo)
 	})
+}
+
+// alertarPDFs avisa quantos ingressos já foram enviados com a data ou o local
+// de antes. Grava o evento antes de contar.
+func alertarPDFs(ctx context.Context, tx pgx.Tx, e Evento) error {
+	if _, err := tx.Exec(ctx, "UPDATE eventos SET data = $2, local = $3 WHERE id = $1", e.ID, e.Data, e.Local); err != nil {
+		return err
+	}
+	n, err := venda.PDFsDesatualizados(ctx, tx, e.ID)
+	if err != nil || n == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO alertas (mensagem) VALUES ($1)", fmt.Sprintf(
+		"A data ou o local de %s mudou: %d ingressos já enviados mostram os dados antigos. "+
+			"Use \"Reenviar ingressos\" na página do evento.", e.Nome, n))
+	return err
 }
 
 // Publicar muda o evento para publicado se estiver completo e no futuro.

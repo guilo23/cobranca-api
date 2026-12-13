@@ -13,6 +13,13 @@ type Mensagem struct {
 	Para, NomePara string
 	Assunto        string
 	Texto, HTML    string
+	Anexos         []Anexo
+}
+
+// Anexo é um arquivo enviado junto.
+type Anexo struct {
+	Nome, Tipo string // nome do arquivo e tipo MIME
+	Conteudo   []byte
 }
 
 // Enviador entrega uma mensagem. A versão real é o Gmail; os testes usam um
@@ -50,6 +57,10 @@ func (e ErroDeCota) Error() string {
 type Log struct{}
 
 func (Log) Enviar(_ context.Context, m Mensagem) error {
-	slog.Info("e-mail (só no log, sem Gmail)", "para", m.Para, "assunto", m.Assunto, "texto", m.Texto)
+	var anexos []string
+	for _, a := range m.Anexos {
+		anexos = append(anexos, a.Nome)
+	}
+	slog.Info("e-mail (só no log, sem Gmail)", "para", m.Para, "assunto", m.Assunto, "texto", m.Texto, "anexos", anexos)
 	return nil
 }

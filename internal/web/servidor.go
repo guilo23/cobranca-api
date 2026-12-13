@@ -20,7 +20,9 @@ import (
 	"github.com/guilo23/cobranca-api/internal/cobranca"
 	"github.com/guilo23/cobranca-api/internal/compra"
 	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/ingresso"
 	"github.com/guilo23/cobranca-api/internal/pagbank"
+	"github.com/guilo23/cobranca-api/internal/venda"
 	"github.com/guilo23/cobranca-api/internal/visao"
 )
 
@@ -43,20 +45,21 @@ const (
 )
 
 type Servidor struct {
-	usuarios *auth.Usuarios
-	eventos  *evento.Servico
-	vendas   *aprovacao.Servico
-	cobranca *cobranca.Servico
-	compra   *compra.Servico
-	visao    *visao.Servico
-	sessoes  *scs.SessionManager
-	store    *pgxstore.PostgresStore
-	pool     *pgxpool.Pool
-	links    bool // mostra o link do formulário no painel e no log
-	envios   *limitador
-	logins   *limitador
-	proxy    bool
-	publica  string // URL_PUBLICA, para montar o link de compra
+	usuarios  *auth.Usuarios
+	eventos   *evento.Servico
+	vendas    *aprovacao.Servico
+	cobranca  *cobranca.Servico
+	compra    *compra.Servico
+	ingressos *ingresso.Servico
+	visao     *visao.Servico
+	sessoes   *scs.SessionManager
+	store     *pgxstore.PostgresStore
+	pool      *pgxpool.Pool
+	links     bool // mostra o link do formulário no painel e no log
+	envios    *limitador
+	logins    *limitador
+	proxy     bool
+	publica   string // URL_PUBLICA, para montar o link de compra
 }
 
 type Opcoes struct {
@@ -77,20 +80,21 @@ func Novo(pool *pgxpool.Pool, op Opcoes) *Servidor {
 	sessoes.Cookie.SameSite = http.SameSiteLaxMode
 	sessoes.Cookie.Secure = op.CookieSecure
 	return &Servidor{
-		usuarios: auth.Novo(pool),
-		eventos:  evento.Novo(pool, time.Now),
-		vendas:   aprovacao.Novo(pool, time.Now),
-		cobranca: cobranca.Novo(pool, op.PagBank, time.Now, op.URLPublica),
-		compra:   compra.Novo(pool, time.Now),
-		visao:    visao.Novo(pool),
-		sessoes:  sessoes,
-		store:    store,
-		pool:     pool,
-		links:    op.MostrarLinks,
-		envios:   novoLimitador(enviosPorHora, time.Hour, time.Now),
-		logins:   novoLimitador(errosDeLogin, janelaDoLogin, time.Now),
-		proxy:    op.ProxyReverso,
-		publica:  op.URLPublica,
+		usuarios:  auth.Novo(pool),
+		eventos:   evento.Novo(pool, time.Now),
+		vendas:    aprovacao.Novo(pool, time.Now),
+		cobranca:  cobranca.Novo(pool, op.PagBank, time.Now, op.URLPublica),
+		compra:    compra.Novo(pool, time.Now),
+		ingressos: ingresso.Novo(pool, time.Now),
+		visao:     visao.Novo(pool),
+		sessoes:   sessoes,
+		store:     store,
+		pool:      pool,
+		links:     op.MostrarLinks,
+		envios:    novoLimitador(enviosPorHora, time.Hour, time.Now),
+		logins:    novoLimitador(errosDeLogin, janelaDoLogin, time.Now),
+		proxy:     op.ProxyReverso,
+		publica:   op.URLPublica,
 	}
 }
 
@@ -150,6 +154,12 @@ func (s *Servidor) rotas() []rota {
 		{"POST /vendas/{id}/cancelar", false, s.cancelarVenda},
 		{"POST /vendas/{id}/link-pagamento", false, s.novoLinkPagamento},
 		{"POST /vendas/{id}/liberar-entrada", false, s.liberarEntrada},
+		{"GET /vendas/{id}/ingressos", false, s.telaIngressos},
+		{"POST /vendas/{id}/ingressos/reenviar", false, s.reenviarIngressos},
+		{"GET /vendas/{id}/titulares/{titular}", false, s.telaCorrigirTitular},
+		{"POST /vendas/{id}/titulares/{titular}", false, s.corrigirTitular},
+		{"GET /ingressos/{id}/pdf", false, s.baixarIngresso},
+		{"POST /eventos/{id}/reenviar-ingressos", false, s.reenviarDesatualizados},
 	}
 }
 
@@ -196,7 +206,8 @@ func render(w http.ResponseWriter, r *http.Request, status int, c templ.Componen
 }
 
 func falha(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, evento.ErrNaoEncontrado) || errors.Is(err, aprovacao.ErrNaoEncontrada) {
+	if errors.Is(err, evento.ErrNaoEncontrado) || errors.Is(err, aprovacao.ErrNaoEncontrada) ||
+		errors.Is(err, ingresso.ErrNaoEncontrado) {
 		http.NotFound(w, r)
 		return
 	}
@@ -325,7 +336,12 @@ func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	render(w, r, http.StatusOK, paginaEvento(e, s.lerRecados(r)))
+	antigos, err := venda.PDFsDesatualizados(r.Context(), s.pool, e.ID)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaEvento(e, antigos, s.lerRecados(r)))
 }
 
 func (s *Servidor) telaEditarEvento(w http.ResponseWriter, r *http.Request) {

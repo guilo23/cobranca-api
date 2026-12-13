@@ -13,6 +13,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/encargos"
+	"github.com/guilo23/cobranca-api/internal/ingresso"
 	"github.com/guilo23/cobranca-api/internal/venda"
 )
 
@@ -78,7 +79,7 @@ const emAtraso = `EXISTS (SELECT 1 FROM parcelas p JOIN cobrancas c ON c.id = p.
 	WHERE c.venda_id = v.id AND p.quitada_em IS NULL AND p.vencimento < $1)`
 
 // ProcessarParcelas faz o trabalho diário das parcelas: grava calendários que
-// faltam, atualiza inadimplência, cancela aos 90 dias de atraso, gera os links
+// e ingressos que faltam, atualiza inadimplência, cancela aos 90 dias de atraso, gera os links
 // que entram na semana do vencimento e alerta o e-mail que não saiu até o
 // vencimento. Pode rodar repetida ou em paralelo sem duplicar nada.
 func (s *Servico) ProcessarParcelas(ctx context.Context) error {
@@ -91,6 +92,16 @@ func (s *Servico) ProcessarParcelas(ctx context.Context) error {
 				AND EXISTS (SELECT 1 FROM parcelas um WHERE um.cobranca_id = c.id AND um.numero = 1
 					AND um.quitada_em IS NOT NULL)`, nil, nil, func(tx pgx.Tx, id int64, _ venda.Status) error {
 			return definirVencimentos(ctx, tx, id)
+		}),
+		// Vendas pagas antes de os ingressos existirem no sistema.
+		s.cadaVenda(ctx, `SELECT v.id FROM vendas v WHERE v.status IN ('parcelando', 'inadimplente', 'paga')
+			AND EXISTS (SELECT 1 FROM titulares t WHERE t.venda_id = v.id AND NOT EXISTS (
+				SELECT 1 FROM ingressos i WHERE i.titular_id = t.id AND i.invalidado_em IS NULL))
+			ORDER BY v.id`, nil, nil, func(tx pgx.Tx, id int64, st venda.Status) error {
+			if !st.Ativa() {
+				return nil
+			}
+			return ingresso.Emitir(ctx, tx, id, s.agora())
 		}),
 		s.atualizarInadimplencia(ctx, hoje),
 		s.cadaVenda(ctx, `SELECT v.id FROM vendas v WHERE v.status = 'inadimplente'
@@ -317,6 +328,9 @@ func (s *Servico) cancelarUma(ctx context.Context, tx pgx.Tx, vendaID int64, mot
 	if _, err := tx.Exec(ctx, `UPDATE vendas SET status = 'cancelada', cancelada_em = $2,
 		motivo_cancelamento = $3, formulario_token_hash = NULL, formulario_valido_ate = NULL,
 		atualizado_em = now() WHERE id = $1`, vendaID, s.agora(), motivo); err != nil {
+		return err
+	}
+	if err := ingresso.Invalidar(ctx, tx, vendaID, s.agora(), "Venda cancelada."); err != nil {
 		return err
 	}
 	if err := email.Cancelar(ctx, tx, vendaID); err != nil {

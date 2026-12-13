@@ -199,9 +199,10 @@ func periodoBR(e evento.Evento) string {
 
 // paginaEvento é a visão geral do evento: dados só para leitura e os botões.
 // A área abaixo do cabeçalho fica para o resumo e os gráficos (Fase 9).
-templ paginaEvento(e evento.Evento, rc recados) {
+templ paginaEvento(e evento.Evento, pdfsAntigos int, rc recados) {
 	@painel(e.Nome) {
 		@mostrarRecados(rc)
+		@avisoDePDFsAntigos(e.ID, pdfsAntigos)
 		<section class="cartao">
 			<div class="linha">
 				<span class={ "selo", string(e.Status) }>{ string(e.Status) }</span>

@@ -23,6 +23,7 @@ const (
 	Formulario   Tipo = "formulario"   // link do formulário dos titulares
 	Pagamento    Tipo = "pagamento"    // link de pagamento de uma parcela
 	Cancelamento Tipo = "cancelamento" // aviso de venda cancelada, sem link
+	Ingresso     Tipo = "ingresso"     // PDF de um ingresso, em anexo
 )
 
 // Prioridade: menor sai antes. A ordem vem do roadmap.
@@ -46,7 +47,8 @@ type Pedido struct {
 	Tipo       Tipo
 	Parcela    int // só no Pagamento
 	Prioridade Prioridade
-	Token      string // vazio só no Cancelamento
+	IngressoID int64  // só no Ingresso
+	Token      string // vazio no Cancelamento e no Ingresso
 }
 
 // Enfileirar põe o e-mail na fila, na transação de quem gerou o link, que já
@@ -54,29 +56,34 @@ type Pedido struct {
 // link dele deixou de valer.
 func Enfileirar(ctx context.Context, tx pgx.Tx, p Pedido) error {
 	var parcela *int
+	var ingresso *int64
+	semLink := p.Tipo == Cancelamento || p.Tipo == Ingresso
 	switch {
 	case p.Tipo == Pagamento && p.Parcela >= 1:
 		parcela = &p.Parcela
+	case p.Tipo == Ingresso && p.IngressoID > 0:
+		ingresso = &p.IngressoID
 	case p.Tipo != Formulario && p.Tipo != Cancelamento:
 		return fmt.Errorf("e-mail inválido: %+v", p)
 	}
 	var token *string
 	switch {
-	case p.Tipo == Cancelamento && p.Token != "":
-		return errors.New("e-mail de cancelamento não leva link")
-	case p.Tipo != Cancelamento && p.Token == "":
+	case semLink && p.Token != "":
+		return errors.New("e-mail de " + string(p.Tipo) + " não leva link")
+	case !semLink && p.Token == "":
 		return errors.New("e-mail sem token")
 	case p.Token != "":
 		token = &p.Token
 	}
 	if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'cancelado', token = NULL
-		WHERE venda_id = $1 AND tipo = $2 AND parcela IS NOT DISTINCT FROM $3 AND status = 'pendente'`,
-		p.VendaID, p.Tipo, parcela); err != nil {
+		WHERE venda_id = $1 AND tipo = $2 AND parcela IS NOT DISTINCT FROM $3
+			AND ingresso_id IS NOT DISTINCT FROM $4 AND status = 'pendente'`,
+		p.VendaID, p.Tipo, parcela, ingresso); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO emails (venda_id, tipo, parcela, prioridade, para, token)
-		SELECT id, $2, $3, $4, email, $5 FROM vendas WHERE id = $1`,
-		p.VendaID, p.Tipo, parcela, p.Prioridade, token)
+	tag, err := tx.Exec(ctx, `INSERT INTO emails (venda_id, tipo, parcela, prioridade, para, token, ingresso_id)
+		SELECT id, $2, $3, $4, email, $5, $6 FROM vendas WHERE id = $1`,
+		p.VendaID, p.Tipo, parcela, p.Prioridade, token, ingresso)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = fmt.Errorf("enfileirar e-mail: venda %d não encontrada", p.VendaID)
 	}

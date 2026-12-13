@@ -13,6 +13,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/encargos"
 	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/ingresso/pdf"
 )
 
 const (
@@ -79,6 +80,18 @@ type pego struct {
 	parcela     *int
 	para, token string
 	tentativas  int
+	ingresso    *int64
+	// Data e local impressos no PDF; preenchidos por montar.
+	data  time.Time
+	local string
+}
+
+// refazer diz ao admin como mandar de novo um e-mail que falhou.
+func (e pego) refazer() string {
+	if e.tipo == Ingresso {
+		return "reenvie os ingressos da venda"
+	}
+	return "gere o link de novo"
 }
 
 // Processar envia os e-mails prontos, um por vez, até a fila esvaziar ou
@@ -97,7 +110,7 @@ func (f *Fila) Processar(ctx context.Context) error {
 		if err != nil || !ok {
 			return err
 		}
-		m, err := f.montar(ctx, e)
+		m, err := f.montar(ctx, &e)
 		if err == nil {
 			err = f.enviador.Enviar(ctx, m)
 		} else {
@@ -123,8 +136,8 @@ func (f *Fila) pegar(ctx context.Context) (pego, bool, error) {
 		WHERE id = (SELECT id FROM emails
 			WHERE (status = 'pendente' AND proxima_em <= $1) OR (status = 'enviando' AND enviando_desde < $2)
 			ORDER BY prioridade, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, venda_id, tipo, parcela, para, coalesce(token, ''), tentativas`,
-		agora, agora.Add(-envioPerdido)).Scan(&e.id, &e.vendaID, &e.tipo, &e.parcela, &e.para, &e.token, &e.tentativas)
+		RETURNING id, venda_id, tipo, parcela, para, coalesce(token, ''), tentativas, ingresso_id`,
+		agora, agora.Add(-envioPerdido)).Scan(&e.id, &e.vendaID, &e.tipo, &e.parcela, &e.para, &e.token, &e.tentativas, &e.ingresso)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pego{}, false, nil
 	}
@@ -132,8 +145,9 @@ func (f *Fila) pegar(ctx context.Context) (pego, bool, error) {
 }
 
 // montar busca os dados da venda e escreve a mensagem.
-func (f *Fila) montar(ctx context.Context, e pego) (Mensagem, error) {
+func (f *Fila) montar(ctx context.Context, e *pego) (Mensagem, error) {
 	var d dados
+	var anexos []Anexo
 	if err := f.pool.QueryRow(ctx, `SELECT v.nome, e.nome, v.quantidade, v.metodo, coalesce(v.parcelas, 1)
 		FROM vendas v JOIN eventos e ON e.id = v.evento_id WHERE v.id = $1`, e.vendaID).Scan(
 		&d.Comprador, &d.Evento, &d.Quantidade, &d.Metodo, &d.DeTotal); err != nil {
@@ -151,9 +165,21 @@ func (f *Fila) montar(ctx context.Context, e pego) (Mensagem, error) {
 			return Mensagem{}, err
 		}
 		d.Vencida = d.Vencimento != nil && encargos.Data(f.agora()).After(*d.Vencimento)
+	case Ingresso:
+		i, err := pdf.Ler(ctx, f.pool, *e.ingresso)
+		if err != nil {
+			return Mensagem{}, err
+		}
+		conteudo, err := pdf.Montar(i)
+		if err != nil {
+			return Mensagem{}, err
+		}
+		d.Titular, d.Quando, d.Local = i.Titular, i.Quando(), i.Local
+		e.data, e.local = i.Data, i.Local
+		anexos = []Anexo{{Nome: fmt.Sprintf("ingresso-%d.pdf", *e.ingresso), Tipo: "application/pdf", Conteudo: conteudo}}
 	}
 	assunto, texto, html, err := escrever(e.tipo, d)
-	return Mensagem{Para: e.para, NomePara: d.Comprador, Assunto: assunto, Texto: texto, HTML: html}, err
+	return Mensagem{Para: e.para, NomePara: d.Comprador, Assunto: assunto, Texto: texto, HTML: html, Anexos: anexos}, err
 }
 
 // registrar grava o resultado do envio.
@@ -163,6 +189,13 @@ func (f *Fila) registrar(ctx context.Context, e pego, errEnvio error) error {
 	switch {
 	case errEnvio == nil:
 		return pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error { return f.enviado(ctx, tx, e, agora) })
+
+	case errors.Is(errEnvio, pdf.ErrInvalido):
+		// O ingresso foi invalidado com o e-mail na fila (ou voltando de uma
+		// falha): não há o que enviar nem o que avisar.
+		_, err := f.pool.Exec(ctx, `UPDATE emails SET status = 'cancelado', enviando_desde = NULL
+			WHERE id = $1 AND status = 'enviando'`, e.id)
+		return err
 
 	case ehCota:
 		ate := cota.Ate
@@ -181,12 +214,12 @@ func (f *Fila) registrar(ctx context.Context, e pego, errEnvio error) error {
 	case errors.Is(errEnvio, ErrRecusado), errors.Is(errEnvio, errMontar):
 		slog.Warn("e-mail recusado", "email", e.id, "venda", e.vendaID, "erro", errEnvio)
 		return f.falhou(ctx, e, errEnvio, fmt.Sprintf(
-			"O e-mail para %s não pôde ser enviado: %v. Confira o endereço e gere o link de novo.", e.para, errEnvio))
+			"O e-mail para %s não pôde ser enviado: %v. Confira o endereço e %s.", e.para, errEnvio, e.refazer()))
 
 	case e.tentativas >= maxTentativas:
 		slog.Warn("e-mail desistido", "email", e.id, "venda", e.vendaID, "erro", errEnvio)
 		return f.falhou(ctx, e, errEnvio, fmt.Sprintf(
-			"O e-mail para %s falhou %d vezes e saiu da fila: %v. Gere o link de novo.", e.para, e.tentativas, errEnvio))
+			"O e-mail para %s falhou %d vezes e saiu da fila: %v. Para tentar outra vez, %s.", e.para, e.tentativas, errEnvio, e.refazer()))
 	}
 
 	// Falha temporária ou resultado desconhecido: sai de novo, com o mesmo link.
@@ -211,6 +244,12 @@ func (f *Fila) enviado(ctx context.Context, tx pgx.Tx, e pego, agora time.Time) 
 		if _, err := tx.Exec(ctx, `UPDATE vendas SET formulario_valido_ate = $3, atualizado_em = now()
 			WHERE id = $1 AND formulario_token_hash = $2 AND formulario_valido_ate IS NULL`,
 			e.vendaID, h[:], agora.Add(ValidadeDoFormulario)); err != nil {
+			return err
+		}
+	}
+	if e.tipo == Ingresso {
+		if _, err := tx.Exec(ctx, "UPDATE ingressos SET enviado_data = $2, enviado_local = $3 WHERE id = $1",
+			*e.ingresso, e.data, e.local); err != nil {
 			return err
 		}
 	}

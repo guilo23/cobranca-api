@@ -118,11 +118,14 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - O e-mail de cancelamento entra na fila com a prioridade dos reenvios.
 
 ## Ingressos e portaria
-- PDF com evento, data, local, titular, CPF mascarado e QR (apenas token aleatório).
+- PDF com evento, data, local, titular, CPF mascarado (`***.456.789-**`) e QR (apenas token aleatório). Montado na hora do envio ou do download, com os dados atuais; o QR é sempre o mesmo (ADR 0015).
+- Emitido na quitação da 1ª parcela da própria venda, um e-mail por ingresso; a venda de extras emite os dela. Inadimplência ou entrada bloqueada não impedem a emissão nem o envio: o bloqueio é na portaria. O agendador de hora em hora emite os que faltarem.
+- "Ingressos" na lista de vendas: situação de cada ingresso, "Baixar PDF" (só admin), "Reenviar ingressos" (mesmos QRs) e "Corrigir" o titular. Ingresso usado não é reenviado nem corrigido.
+- Correção do titular: nome ou CPF, com as mesmas validações do formulário. Invalida o QR antigo, guarda os dados de antes e envia um PDF novo. Do 1º titular do pacote (o comprador) só o nome muda; com o CPF errado, cancela e vende de novo. Antes do 1º pagamento, só corrige os dados.
 - Somente online; uso único; cancelamento invalida o QR.
 - Bloqueia só os ingressos da venda com parcela em atraso ou com devolução avisada pelo PagBank ainda não liberada.
 - Um ingresso ativo por CPF de titular no evento (formulário e correção); venda cancelada ou expirada libera o CPF. A mensagem de recusa não revela quem usa o CPF.
-- Mudança de data ou local com ingressos emitidos: alerta com o número de PDFs desatualizados e ação "Reenviar ingressos" (QRs não mudam). Cancelar o evento inteiro fica fora do MVP.
+- Mudança de data ou local com ingressos emitidos: alerta com o número de PDFs desatualizados e ação "Reenviar ingressos" na página do evento, que reenvia só os desatualizados (QRs não mudam). Cancelar o evento inteiro fica fora do MVP.
 
 ## Telas
 Painel: login, visão geral, eventos (lista, novo com pacote e extra, detalhe com resumo de ocupação, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
@@ -145,7 +148,7 @@ usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos,
 - [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? O aviso do Checkout pago traz um id que `GET /orders` aceita (ADR 0013)? Formato do aviso de `CHARGEBACK` (não documentado): no estorno, o sandbox mandou também um aviso no formato antigo (`notificationCode=...&notificationType=transaction`), que é guardado e ignorado; o chargeback talvez chegue só nesse formato. Em produção, o aviso vem assinado?
 - [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank: no sandbox, os juros são do comprador (3x de R$ 60,00 = R$ 64,24). O PagBank informa esses juros à parte (`amount.fees.buyer.interest.total`), e o sistema os desconta antes de comparar o valor pago com o cobrado.
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
-- [x] Gmail API testada com conta real (13/12): formulário e link de pagamento entregues; token inválido pausa a fila e alerta; reiniciar com o token novo retoma o envio.
+- [x] Gmail API testada com conta real (13/12): formulário e link de pagamento entregues, e o ingresso com o PDF em anexo; token inválido pausa a fila e alerta; reiniciar com o token novo retoma o envio.
 - [ ] Gmail dedicado em produção: o Google exige página inicial e política de privacidade num domínio próprio para publicar "Em produção" (em "Teste" o token expira em 7 dias). Política de privacidade é do cliente (dados: nome, CPF, e-mail, telefone).
 - [ ] Cliente: confirmar o e-mail de cancelamento para o comprador
 - [ ] Jurídico: política de reembolso e contrato com multa por inadimplência recorrente (CDC arts. 49, 52 e 53)
@@ -162,7 +165,7 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 5. Gmail com fila. Tela: situação da fila em Alertas. Testes: falha confirmada ou agendador repetido não duplica (resultado desconhecido pode duplicar); erro 429 mantém na fila; prioridade respeitada; falha de autorização alerta.
 - [x] 6. Parcelas, atraso e cancelamento. Tela: "Cancelar venda" na lista de vendas. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; mínimo de 15 dias até a 2ª; dia 1 a 4 só pelo link que permite; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
 - [x] 6b. Pacotes e ingressos extras (ADR 0012). Sem vendas reais: o banco é resetado e a migration nova recusa rodar com vendas. O evento troca o preço por preço do pacote, ingressos no pacote e preço do extra; a venda ganha tipo, cópia dos preços, extras e a venda do pacote. Telas: evento, formulário de compra, link e formulário de extras, coluna e botão na lista de vendas. Testes: total (tabela: só pacote, pacote + N extras, só extras, Pix parcelado no mínimo por parcela); envios simultâneos do mesmo CPF compram um pacote só; segundo pacote recusado; pacote cancelado, rejeitado ou expirado libera o CPF; link de extras recusado sem pacote ativo; limite somando os extras de todas as vendas, com o restante correto e o limite exato aceito; extras simultâneos não estouram limite nem capacidade; brindes contam na capacidade; mudar preços do evento não altera vendas; cancelar o pacote cancela os extras; 1º titular é o comprador.
-- [ ] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
+- [x] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [ ] 9. Visão geral, detalhe da venda, resumo do evento, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.
 

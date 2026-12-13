@@ -41,6 +41,10 @@ jobs:
             exit 1
           }
 
+      # Os testes do PDF do ingresso leem o texto e o QR com estas ferramentas.
+      - name: Ferramentas de PDF e QR
+        run: sudo apt-get update -q && sudo apt-get install -yq poppler-utils zbar-tools
+
       # go vet, go test e go test -race. O testcontainers usa o Docker do runner
       # para subir o PostgreSQL.
       - name: Testes (make test)

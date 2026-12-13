@@ -17,3 +17,11 @@ func TestValido(t *testing.T) {
 		t.Errorf("Limpar = %q", got)
 	}
 }
+
+func TestMascarar(t *testing.T) {
+	for s, quer := range map[string]string{"52998224725": "***.982.247-**", "": "***.***.***-**", "123": "***.***.***-**"} {
+		if got := Mascarar(s); got != quer {
+			t.Errorf("Mascarar(%q) = %q", s, got)
+		}
+	}
+}

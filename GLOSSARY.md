@@ -41,8 +41,16 @@ Pessoa, identificada por nome e CPF, em nome de quem um ingresso é emitido. Tem
 _Avoid_: Convidado, participante
 
 **Ingresso**:
-Direito de uma entrada no evento, em nome de um titular.
+Direito de uma entrada no evento, em nome de um titular. É emitido no 1º pagamento da venda e entregue em PDF; tem no máximo um válido por titular.
 _Avoid_: Bilhete, convite
+
+**QR do ingresso**:
+Código do PDF lido na portaria, com um token aleatório e nenhum dado pessoal. Não muda no reenvio; muda na correção do titular.
+_Avoid_: QR (sem qualificar), código do ingresso
+
+**Correção do titular**:
+Mudança, pelo admin, do nome ou do CPF de um titular. Invalida o ingresso emitido e emite outro.
+_Avoid_: Transferência, troca de titular
 
 **Cobrança**:
 O conjunto das parcelas de uma venda, criado quando o comprador envia os titulares. No cartão e no Pix à vista, tem uma única parcela.
@@ -101,7 +109,7 @@ E-mails à espera de envio pelo Gmail, por prioridade e ordem de chegada. Pausa 
 _Avoid_: Envio (para o e-mail que ainda não saiu)
 
 **Reenvio**:
-E-mail pedido pelo admin com um link novo ("Reenviar link", "Novo link de pagamento"). Tem a menor prioridade da fila e invalida o link anterior.
+E-mail pedido pelo admin: com um link novo, que invalida o anterior ("Reenviar link", "Novo link de pagamento"), ou com os PDFs dos ingressos, com os mesmos QRs ("Reenviar ingressos"). Tem a menor prioridade da fila.
 _Avoid_: Nova tentativa (que reenvia o mesmo link, sozinha)
 
 **Expiração**:

@@ -217,7 +217,8 @@ func postarToken(ctx context.Context, c *http.Client, endereco string, form url.
 // limparCabecalho tira quebras de linha, que abririam um cabeçalho novo.
 func limparCabecalho(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// montarMIME escreve a mensagem com texto e HTML (multipart/alternative).
+// montarMIME escreve a mensagem com texto e HTML (multipart/alternative) e,
+// se houver, os anexos (multipart/mixed).
 func montarMIME(de mail.Address, m Mensagem, agora time.Time) ([]byte, error) {
 	para, err := mail.ParseAddress(m.Para)
 	if err != nil || para.Address != m.Para {
@@ -227,20 +228,50 @@ func montarMIME(de mail.Address, m Mensagem, agora time.Time) ([]byte, error) {
 
 	var b bytes.Buffer
 	partes := multipart.NewWriter(&b)
-	cab := []struct{ nome, valor string }{
+	if err := escreverTextos(partes, m); err != nil {
+		return nil, err
+	}
+	tipo := `multipart/alternative; boundary="` + partes.Boundary() + `"`
+	if len(m.Anexos) > 0 {
+		// Os textos viram a primeira parte; os anexos vêm depois.
+		textos := b
+		b = bytes.Buffer{}
+		misto := multipart.NewWriter(&b)
+		w, err := misto.CreatePart(textproto.MIMEHeader{"Content-Type": {tipo}})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(textos.Bytes()); err != nil {
+			return nil, err
+		}
+		for _, a := range m.Anexos {
+			if err := escreverAnexo(misto, a); err != nil {
+				return nil, err
+			}
+		}
+		if err := misto.Close(); err != nil {
+			return nil, err
+		}
+		tipo = `multipart/mixed; boundary="` + misto.Boundary() + `"`
+	}
+
+	var topo bytes.Buffer
+	for _, c := range []struct{ nome, valor string }{
 		{"From", de.String()},
 		{"To", para.String()},
 		{"Subject", mime.QEncoding.Encode("utf-8", limparCabecalho(m.Assunto))},
 		{"Date", agora.Format(time.RFC1123Z)},
 		{"MIME-Version", "1.0"},
-		{"Content-Type", `multipart/alternative; boundary="` + partes.Boundary() + `"`},
-	}
-	var topo bytes.Buffer
-	for _, c := range cab {
+		{"Content-Type", tipo},
+	} {
 		fmt.Fprintf(&topo, "%s: %s\r\n", c.nome, c.valor)
 	}
 	topo.WriteString("\r\n")
+	return append(topo.Bytes(), b.Bytes()...), nil
+}
 
+// escreverTextos escreve as duas versões do texto e fecha o multipart.
+func escreverTextos(partes *multipart.Writer, m Mensagem) error {
 	for _, p := range []struct{ tipo, corpo string }{
 		{"text/plain; charset=utf-8", m.Texto},
 		{"text/html; charset=utf-8", m.HTML},
@@ -250,19 +281,36 @@ func montarMIME(de mail.Address, m Mensagem, agora time.Time) ([]byte, error) {
 			"Content-Transfer-Encoding": {"quoted-printable"},
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		qp := quotedprintable.NewWriter(w)
 		// As quebras de linha saem como CRLF.
 		if _, err := qp.Write([]byte(p.corpo)); err != nil {
-			return nil, err
+			return err
 		}
 		if err := qp.Close(); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if err := partes.Close(); err != nil {
-		return nil, err
+	return partes.Close()
+}
+
+// escreverAnexo escreve o arquivo em base64, em linhas de 76 caracteres.
+func escreverAnexo(partes *multipart.Writer, a Anexo) error {
+	w, err := partes.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {a.Tipo},
+		"Content-Disposition":       {mime.FormatMediaType("attachment", map[string]string{"filename": a.Nome})},
+		"Content-Transfer-Encoding": {"base64"},
+	})
+	if err != nil {
+		return err
 	}
-	return append(topo.Bytes(), b.Bytes()...), nil
+	for resto := base64.StdEncoding.EncodeToString(a.Conteudo); resto != ""; {
+		n := min(76, len(resto))
+		if _, err := fmt.Fprintf(w, "%s\r\n", resto[:n]); err != nil {
+			return err
+		}
+		resto = resto[n:]
+	}
+	return nil
 }

@@ -435,6 +435,9 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 								<td>{ dinheiro.Reais(v.EmAbertoCentavos) }</td>
 								<td>{ quando(v.CriadoEm) }</td>
 								<td>
+									if temTitulares(v.Status) {
+										<p><a class="botao secundario" href={ templ.SafeURL(rotaVenda(v.ID, "/ingressos")) }>Ingressos</a></p>
+									}
 									if v.Status.Ativa() {
 										<a class="botao perigo" href={ templ.SafeURL(rotaVenda(v.ID, "/cancelar")) }>Cancelar</a>
 									}

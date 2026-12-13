@@ -1,0 +1,153 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/guilo23/cobranca-api/internal/aprovacao"
+	"github.com/guilo23/cobranca-api/internal/ingresso"
+	"github.com/guilo23/cobranca-api/internal/venda"
+)
+
+// situacaoDoIngresso resume a emissão e o envio.
+func situacaoDoIngresso(l ingresso.Linha) string {
+	switch {
+	case l.IngressoID == nil:
+		return "não emitido"
+	case l.UsadoEm != nil:
+		return "usado em " + quando(*l.UsadoEm)
+	case l.EmailStatus == nil:
+		return "emitido"
+	}
+	switch *l.EmailStatus {
+	case "enviado":
+		return "enviado em " + quando(*l.EnviadoEm)
+	case "falhou":
+		return "o e-mail falhou"
+	case "cancelado":
+		return "emitido; o e-mail não saiu"
+	}
+	return "na fila de envio"
+}
+
+func podeReenviar(v aprovacao.Resumo, linhas []ingresso.Linha) bool {
+	if !v.Status.Ativa() {
+		return false
+	}
+	for _, l := range linhas {
+		if l.IngressoID != nil && l.UsadoEm == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// temTitulares diz se o comprador já preencheu o formulário dos titulares.
+func temTitulares(st venda.Status) bool { return st.Cobravel() || st == venda.Paga }
+
+templ paginaIngressos(v aprovacao.Resumo, linhas []ingresso.Linha, rc recados) {
+	@painel("Ingressos da venda") {
+		@mostrarRecados(rc)
+		<section class="cartao">
+			@resumoDaVenda(v)
+			if len(linhas) == 0 {
+				<p>O comprador ainda não informou os titulares.</p>
+			} else {
+				<table>
+					<thead>
+						<tr><th>Titular</th><th>CPF</th><th>Ingresso</th><th></th></tr>
+					</thead>
+					<tbody>
+						for _, l := range linhas {
+							<tr>
+								<td>{ l.Nome }</td>
+								<td>{ cpfBR(l.CPF) }</td>
+								<td>{ situacaoDoIngresso(l) }</td>
+								<td>
+									<div class="acoes">
+										if l.IngressoID != nil {
+											<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/pdf") }>Baixar PDF</a>
+										}
+										if v.Status.Ativa() && l.PodeCorrigir() {
+											<a href={ templ.SafeURL(rotaVenda(v.ID, "/titulares/"+idTexto(l.TitularID))) }>Corrigir</a>
+										}
+									</div>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+				if !temTitulares(v.Status) {
+					<p><small>A venda está { v.Status.Texto() }: os ingressos dela não valem.</small></p>
+				} else if v.Status == venda.AguardandoPagamento {
+					<p><small>Os ingressos são emitidos e enviados no 1º pagamento.</small></p>
+				}
+			}
+			<div class="acoes">
+				if podeReenviar(v, linhas) {
+					<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/ingressos/reenviar")) }>
+						<button type="submit">Reenviar ingressos</button>
+					</form>
+				}
+				<a href="/vendas">Voltar às vendas</a>
+			</div>
+			if podeReenviar(v, linhas) {
+				<p><small>Reenviar manda um e-mail por ingresso para o comprador, com os mesmos QRs.</small></p>
+			}
+		</section>
+	}
+}
+
+templ paginaCorrigirTitular(vendaID int64, t ingresso.Titular, nome, doc string, erros ingresso.Erros) {
+	@painel("Corrigir titular") {
+		<form class="cartao" method="post" action={ templ.SafeURL(rotaVenda(vendaID, "/titulares/"+strconv.FormatInt(t.ID, 10))) }>
+			<p>
+				Se o ingresso já foi emitido, o QR antigo deixa de valer e o comprador recebe um PDF novo.
+			</p>
+			<label>
+				Nome
+				<input type="text" name="nome" value={ nome } required maxlength="200"/>
+				if erros["nome"] != "" {
+					<span class="erro">{ erros["nome"] }</span>
+				}
+			</label>
+			if t.Comprador {
+				<p>
+					CPF { cpfBR(t.CPF) }
+					<br/>
+					<small>Este titular é o comprador: o CPF não muda. Com o CPF errado, cancele a venda e venda de novo.</small>
+				</p>
+			} else {
+				<label>
+					CPF
+					<input type="text" name="cpf" value={ doc } required inputmode="numeric" maxlength="14"/>
+					if erros["cpf"] != "" {
+						<span class="erro">{ erros["cpf"] }</span>
+					}
+				</label>
+			}
+			<div class="acoes">
+				<button type="submit">Salvar correção</button>
+				<a href={ templ.SafeURL(rotaVenda(vendaID, "/ingressos")) }>Voltar</a>
+			</div>
+		</form>
+	}
+}
+
+// avisoDePDFsAntigos aparece no evento depois de mudar a data ou o local.
+templ avisoDePDFsAntigos(eventoID int64, n int) {
+	if n > 0 {
+		<div class="alerta" role="alert">
+			<p>
+				if n == 1 {
+					1 ingresso já enviado mostra a data ou o local antigos.
+				} else {
+					{ strconv.Itoa(n) } ingressos já enviados mostram a data ou o local antigos.
+				}
+				Os QRs continuam valendo.
+			</p>
+			<form method="post" action={ templ.SafeURL(caminho(eventoID, "/reenviar-ingressos")) }>
+				<button type="submit">Reenviar ingressos</button>
+			</form>
+		</div>
+	}
+}

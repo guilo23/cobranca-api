@@ -29,3 +29,11 @@ func Valido(s string) bool {
 	}
 	return true
 }
+
+// Mascarar mostra só os dígitos do meio de um CPF já limpo: ***.456.789-**.
+func Mascarar(s string) string {
+	if len(s) != 11 {
+		return "***.***.***-**"
+	}
+	return "***." + s[3:6] + "." + s[6:9] + "-**"
+}

@@ -23,6 +23,8 @@ type dados struct {
 	ValorCentavos    int64
 	Vencimento       *time.Time // a partir da 2ª parcela (data civil)
 	Vencida          bool       // o vencimento já passou quando o e-mail saiu
+	// Só no ingresso.
+	Titular, Quando, Local string
 }
 
 // VenceEm é o vencimento como dd/mm/aaaa; vazio sem vencimento.
@@ -39,6 +41,9 @@ func (d dados) Ingressos() string {
 	}
 	return strconv.Itoa(d.Quantidade) + " ingressos"
 }
+
+// Parcelado diz se há parcelas com vencimento (Pix parcelado).
+func (d dados) Parcelado() bool { return d.Metodo == "pix" && d.DeTotal > 1 }
 
 func (d dados) Valor() string { return dinheiro.Reais(d.ValorCentavos) }
 
@@ -90,6 +95,25 @@ Depois do vencimento, entram multa e juros; a página do link mostra sempre o va
 {{template "botao" .}}
 <p>O link é o mesmo até o pagamento: guarde este e-mail.{{if and .VenceEm (not .Vencida)}}<br>
 Depois do vencimento, entram multa e juros; a página do link mostra sempre o valor do dia.{{end}}</p>`,
+	},
+	Ingresso: {
+		assunto: `Ingresso de {{.Titular}}: {{.Evento}}`,
+		texto: `Olá, {{.Comprador}}!
+
+O ingresso de {{.Titular}} para {{.Evento}} está em anexo, em PDF.
+
+Data: {{.Quando}}
+Local: {{.Local}}
+
+Na entrada, apresente o QR do PDF, impresso ou no celular. Cada ingresso vale uma única entrada: entregue só ao titular.{{if .Parcelado}}
+Com parcela em atraso, a entrada fica bloqueada até o pagamento.{{end}}
+`,
+		html: `<p>Olá, {{.Comprador}}!</p>
+<p>O ingresso de <strong>{{.Titular}}</strong> para <strong>{{.Evento}}</strong> está em anexo, em PDF.</p>
+<p>Data: {{.Quando}}<br>
+Local: {{.Local}}</p>
+<p>Na entrada, apresente o QR do PDF, impresso ou no celular. Cada ingresso vale uma única entrada: entregue só ao titular.{{if .Parcelado}}<br>
+Com parcela em atraso, a entrada fica bloqueada até o pagamento.{{end}}</p>`,
 	},
 	Cancelamento: {
 		assunto: `Compra cancelada: {{.Evento}}`,

@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/guilo23/cobranca-api/internal/cobranca"
-	"github.com/guilo23/cobranca-api/internal/cpf"
 	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/venda"
@@ -20,8 +19,6 @@ import (
 // ErrLinkInvalido cobre token desconhecido, expirado, já usado ou trocado
 // por um reenvio: o comprador não precisa saber qual foi o caso.
 var ErrLinkInvalido = errors.New("link do formulário inválido ou expirado")
-
-const maxNome = 200
 
 // Formulario é o que o comprador vê ao abrir o link.
 type Formulario struct {
@@ -205,17 +202,13 @@ func conferir(titulares []Titular, quantidade, fixos int) ([]Titular, Erros) {
 	vistos := map[string]bool{}
 	for i, t := range titulares {
 		n := strconv.Itoa(i)
-		nome := strings.Join(strings.Fields(t.Nome), " ")
-		switch {
-		case nome == "":
-			erros["nome."+n] = "Informe o nome."
-		case len(nome) > maxNome:
-			erros["nome."+n] = "Nome muito longo."
+		nome, c, erroNome, erroCPF := venda.ConferirTitular(t.Nome, t.CPF)
+		if erroNome != "" {
+			erros["nome."+n] = erroNome
 		}
-		c := cpf.Limpar(t.CPF)
 		switch {
-		case !cpf.Valido(c):
-			erros["cpf."+n] = "CPF inválido."
+		case erroCPF != "":
+			erros["cpf."+n] = erroCPF
 		case vistos[c]:
 			erros["cpf."+n] = "CPF repetido neste formulário."
 		}
