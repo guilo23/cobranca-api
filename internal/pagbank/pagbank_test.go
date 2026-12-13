@@ -2,12 +2,6 @@ package pagbank
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -110,32 +104,6 @@ func TestCriarCheckout(t *testing.T) {
 		if !strings.Contains(recebido, quer) {
 			t.Errorf("requisição sem %s: %s", quer, recebido)
 		}
-	}
-}
-
-func TestAssinaturaEChave(t *testing.T) {
-	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	der, _ := x509.MarshalPKIXPublicKey(&k.PublicKey)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/public-keys/webhook" {
-			t.Errorf("caminho = %s", r.URL.Path)
-		}
-		json.NewEncoder(w).Encode(map[string]any{"public_key": base64.StdEncoding.EncodeToString(der), "created_at": 1})
-	}))
-	defer srv.Close()
-	chave, err := NovoHTTP(srv.URL, "tk").ChaveWebhook(context.Background(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	corpo := []byte(`{"id":"ORDE_1"}`)
-	h := sha256.Sum256(corpo)
-	sig, _ := ecdsa.SignASN1(rand.Reader, k, h[:])
-	b64 := base64.StdEncoding.EncodeToString(sig)
-	if !AssinaturaValida(chave, corpo, "lixo, "+b64) {
-		t.Fatal("assinatura válida recusada")
-	}
-	if AssinaturaValida(chave, []byte(`{"id":"ORDE_2"}`), b64) || AssinaturaValida(chave, corpo, "") {
-		t.Fatal("assinatura inválida aceita")
 	}
 }
 

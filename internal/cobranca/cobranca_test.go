@@ -281,8 +281,7 @@ func TestWebhookRepetidoOuForaDeOrdem(t *testing.T) {
 	a.pagar(token)
 	ctx := context.Background()
 	webhook := func(p pagbank.Pedido) error {
-		corpo, sig := a.pb.Webhook(p)
-		return a.svc.ReceberWebhook(ctx, corpo, sig)
+		return a.svc.ReceberWebhook(ctx, a.pb.Webhook(p))
 	}
 
 	pago := a.pb.Pagar(a.ultimoPedido().ID, inicio.Add(time.Hour))
@@ -311,13 +310,53 @@ func TestWebhookRepetidoOuForaDeOrdem(t *testing.T) {
 		t.Fatalf("status = %s, alertas = %s", a.status(id), a.alertas())
 	}
 
-	// Assinatura inválida é guardada e recusada.
-	corpo, _ := a.pb.Webhook(pago)
-	if err := a.svc.ReceberWebhook(ctx, corpo, "MEUCIQ=="); !errors.Is(err, cobranca.ErrAssinatura) {
+	// Pedido que o PagBank não conhece é guardado e recusado.
+	if err := a.svc.ReceberWebhook(ctx, []byte(`{"id":"ORDE_FALSO"}`)); !errors.Is(err, cobranca.ErrPedidoDesconhecido) {
 		t.Fatalf("erro = %v", err)
 	}
-	if got := a.texto("SELECT count(*) || ':' || count(*) FILTER (WHERE NOT assinatura_valida) FROM webhooks_recebidos"); got != "8:1" {
+	if got := a.texto("SELECT count(*) || ':' || count(*) FILTER (WHERE erro <> '') FROM webhooks_recebidos"); got != "8:1" {
 		t.Fatalf("webhooks = %s", got)
+	}
+}
+
+// O corpo do aviso não é assinado (o sandbox não manda assinatura): vale só o
+// que a consulta ao PagBank devolve.
+func TestWebhookForjadoNaoQuita(t *testing.T) {
+	a := montar(t)
+	id, token := a.venda("pix", 1, 1)
+	a.pagar(token)
+	ctx := context.Background()
+	forjado := a.pb.Webhook(a.pb.Pagar(a.ultimoPedido().ID, inicio.Add(time.Hour)))
+	a.pb.Desfazer(a.ultimoPedido().ID) // no PagBank continua aguardando
+	if err := a.svc.ReceberWebhook(ctx, forjado); err != nil {
+		t.Fatal(err)
+	}
+	if a.status(id) != "aguardando_pagamento" || a.pagamentos() != "" {
+		t.Fatalf("status = %s, pagamentos = %s", a.status(id), a.pagamentos())
+	}
+	for _, corpo := range []string{`lixo`, `{"reference_id":"x"}`} {
+		if err := a.svc.ReceberWebhook(ctx, []byte(corpo)); !errors.Is(err, cobranca.ErrCorpo) {
+			t.Fatalf("%s: erro = %v", corpo, err)
+		}
+	}
+}
+
+// O comprador fechar a página no meio da chamada não perde o pedido criado.
+func TestPagarComCompradorQueDesiste(t *testing.T) {
+	a := montar(t)
+	_, token := a.venda("pix", 1, 1)
+	ctx, cancelar := context.WithCancel(context.Background())
+	a.pb.AntesDeCriar = cancelar
+	if _, err := a.svc.Pagar(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	a.pb.AntesDeCriar = nil
+	if got := a.texto("SELECT count(pagbank_id) || ':' || count(falha) FROM pedidos_pagbank"); got != "1:0" {
+		t.Fatalf("pedidos identificados:com falha = %s", got)
+	}
+	a.pagar(token) // reaproveita o QR
+	if a.pb.PedidosPix != 1 {
+		t.Fatalf("pedidos Pix = %d", a.pb.PedidosPix)
 	}
 }
 

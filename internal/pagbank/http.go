@@ -3,17 +3,12 @@ package pagbank
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/guilo23/cobranca-api/internal/evento"
@@ -29,10 +24,6 @@ type HTTP struct {
 	base  string
 	token string
 	http  *http.Client
-
-	mu      sync.Mutex
-	chave   *ecdsa.PublicKey
-	buscada time.Time
 }
 
 // NovoHTTP recebe a URL base (Sandbox ou Producao) e o token da conta.
@@ -206,42 +197,4 @@ func (c *HTTP) CriarCheckout(ctx context.Context, n NovoCheckout) (Checkout, err
 
 func (c *HTTP) InativarCheckout(ctx context.Context, id string) error {
 	return c.chamar(ctx, http.MethodPost, "/checkouts/"+url.PathEscape(id)+"/inactivate", nil, nil)
-}
-
-func (c *HTTP) ChaveWebhook(ctx context.Context, renovar bool) (*ecdsa.PublicKey, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Assinatura falsa pede renovação; no máximo uma busca por minuto.
-	if c.chave != nil && (!renovar || time.Since(c.buscada) < time.Minute) {
-		return c.chave, nil
-	}
-	var r struct {
-		PublicKey string `json:"public_key"`
-	}
-	if err := c.chamar(ctx, http.MethodGet, "/public-keys/webhook", nil, &r); err != nil {
-		return nil, err
-	}
-	chave, err := LerChave(r.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-	c.chave, c.buscada = chave, time.Now()
-	return chave, nil
-}
-
-// LerChave interpreta a chave pública em base64 (X.509 SubjectPublicKeyInfo).
-func LerChave(b64 string) (*ecdsa.PublicKey, error) {
-	der, err := base64.StdEncoding.DecodeString(b64)
-	if err != nil {
-		return nil, fmt.Errorf("chave do webhook: %w", err)
-	}
-	k, err := x509.ParsePKIXPublicKey(der)
-	if err != nil {
-		return nil, fmt.Errorf("chave do webhook: %w", err)
-	}
-	ec, ok := k.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, errors.New("chave do webhook não é ECDSA")
-	}
-	return ec, nil
 }

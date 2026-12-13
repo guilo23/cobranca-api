@@ -3,11 +3,6 @@ package falso
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -18,13 +13,15 @@ import (
 
 type PagBank struct {
 	mu        sync.Mutex
-	chave     *ecdsa.PrivateKey
 	pedidos   map[string]*pedido // por id
 	checkouts map[string]*checkout
 	n         int
 
 	// Se verdadeiro, o próximo pedido Pix é criado, mas a resposta se perde.
 	PerderResposta bool
+	// Chamada no início de cada criação (Pix ou Checkout), antes de olhar o
+	// contexto: um teste pode cancelar o contexto do comprador aqui.
+	AntesDeCriar func()
 	// Chamadas de criação de pedido Pix e de Checkout.
 	PedidosPix, Checkouts int
 	Inativados            []string
@@ -41,11 +38,18 @@ type checkout struct {
 }
 
 func Novo() *PagBank {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		panic(err)
+	return &PagBank{pedidos: map[string]*pedido{}, checkouts: map[string]*checkout{}}
+}
+
+// comecar imita o cliente HTTP: com o contexto cancelado, nada é enviado.
+func (f *PagBank) comecar(ctx context.Context) error {
+	if f.AntesDeCriar != nil {
+		f.AntesDeCriar()
 	}
-	return &PagBank{chave: k, pedidos: map[string]*pedido{}, checkouts: map[string]*checkout{}}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %v", pagbank.ErrSemResposta, err)
+	}
+	return nil
 }
 
 func (f *PagBank) novoID(prefixo string) string {
@@ -53,7 +57,10 @@ func (f *PagBank) novoID(prefixo string) string {
 	return fmt.Sprintf("%s_%04d", prefixo, f.n)
 }
 
-func (f *PagBank) CriarPedidoPix(_ context.Context, p pagbank.NovoPix) (pagbank.Pedido, error) {
+func (f *PagBank) CriarPedidoPix(ctx context.Context, p pagbank.NovoPix) (pagbank.Pedido, error) {
+	if err := f.comecar(ctx); err != nil {
+		return pagbank.Pedido{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.PedidosPix++
@@ -81,7 +88,10 @@ func (f *PagBank) ConsultarPedido(_ context.Context, id string) (pagbank.Pedido,
 	return p.publico(), nil
 }
 
-func (f *PagBank) CriarCheckout(_ context.Context, c pagbank.NovoCheckout) (pagbank.Checkout, error) {
+func (f *PagBank) CriarCheckout(ctx context.Context, c pagbank.NovoCheckout) (pagbank.Checkout, error) {
+	if err := f.comecar(ctx); err != nil {
+		return pagbank.Checkout{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Checkouts++
@@ -95,10 +105,6 @@ func (f *PagBank) InativarCheckout(_ context.Context, id string) error {
 	defer f.mu.Unlock()
 	f.Inativados = append(f.Inativados, id)
 	return nil
-}
-
-func (f *PagBank) ChaveWebhook(context.Context, bool) (*ecdsa.PublicKey, error) {
-	return &f.chave.PublicKey, nil
 }
 
 // Pedidos devolve todos os pedidos Pix criados, inclusive os sem resposta.
@@ -138,6 +144,14 @@ func (f *PagBank) PagarCheckout(id string, quando time.Time) pagbank.Pedido {
 	return p.publico()
 }
 
+// Desfazer volta a transação do pedido a aguardando pagamento.
+func (f *PagBank) Desfazer(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.pedidos[id]
+	p.transacao.Status, p.transacao.PagoEm, p.transacao.Pago = "WAITING", nil, 0
+}
+
 // Devolver registra uma devolução (estorno ou chargeback); total cancela.
 func (f *PagBank) Devolver(id string, valor int64) pagbank.Pedido {
 	f.mu.Lock()
@@ -150,8 +164,8 @@ func (f *PagBank) Devolver(id string, valor int64) pagbank.Pedido {
 	return p.publico()
 }
 
-// Webhook monta o corpo e a assinatura como o PagBank enviaria.
-func (f *PagBank) Webhook(p pagbank.Pedido) (corpo []byte, assinatura string) {
+// Webhook monta o corpo como o PagBank enviaria (sem assinatura).
+func (f *PagBank) Webhook(p pagbank.Pedido) []byte {
 	type resumo struct {
 		Paid     int64 `json:"paid"`
 		Refunded int64 `json:"refunded"`
@@ -180,10 +194,5 @@ func (f *PagBank) Webhook(p pagbank.Pedido) (corpo []byte, assinatura string) {
 	if err != nil {
 		panic(err)
 	}
-	h := sha256.Sum256(corpo)
-	sig, err := ecdsa.SignASN1(rand.Reader, f.chave, h[:])
-	if err != nil {
-		panic(err)
-	}
-	return corpo, base64.StdEncoding.EncodeToString(sig)
+	return corpo
 }

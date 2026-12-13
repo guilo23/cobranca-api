@@ -101,7 +101,8 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Reembolso: o negócio não quer devolver. PENDENTE de validação jurídica (CDC arts. 49 e 53). Feito no painel do PagBank e só registrado no sistema (valor, data, motivo).
 - Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004).
 - Correção pelo admin: e-mail do comprador (invalida links enviados e reenvia) e nome/CPF do titular (invalida o QR e reenvia o PDF); ingresso usado não muda. O admin não cria vendas nem muda quantidade, forma de pagamento ou parcelas, e não ignora o limite.
-- Webhooks idempotentes e com origem verificada (assinatura `x-payload-signature`).
+- Webhooks idempotentes. O aviso não é assinado no sandbox: vale só como aviso, e o pedido citado é consultado na API do PagBank, que é a fonte do estado (ADR 0013).
+- A chamada que cria o pedido no PagBank continua mesmo se o comprador fechar a página, e o resultado é gravado. Assim o QR criado é reaproveitado, em vez de virar pedido órfão.
 
 ## E-mail
 - Envio pela Gmail API (escopo gmail.send) com a conta dedicada; o refresh token é gerado pelo comando `autorizar-gmail`. HTML com versão em texto; remetente com o nome de `GMAIL_NOME_REMETENTE`.
@@ -138,9 +139,10 @@ Visual: menu lateral escuro, azul de destaque (#0a5fe0), fundo claro, cartões b
 usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, emails, fila_de_email, links_de_compra (inclui os links de extras), alertas
 
 ## Pendências externas
-- [ ] Conta PagBank, chave Pix e token de sandbox
+- [x] Token de sandbox (12/12). Pix até R$ 100 é pago sozinho em segundos; o pedido e a cobrança trazem o `reference_id` enviado.
+- [ ] Conta PagBank de produção (do cliente) e chave Pix
 - [ ] Sandbox: QR vencido ainda pode ser pago (a doc diz que a cobrança Pix não paga é cancelada na validade)? Mínimo por QR? Nome do cabeçalho de idempotência (não documentado)?
-- [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? Formato do aviso de `CHARGEBACK` (não documentado). Endpoint da chave pública (`/public-keys/webhook` ou `?type=webhook`) e codificação da assinatura (DER?).
+- [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? O aviso do Checkout pago traz um id que `GET /orders` aceita (ADR 0013)? Formato do aviso de `CHARGEBACK` (não documentado). Em produção, o aviso vem assinado?
 - [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank.
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
 - [ ] Gmail dedicado; Gmail API (escopo gmail.send; modo "Teste" expira o acesso em 7 dias: publicar em "Em produção")

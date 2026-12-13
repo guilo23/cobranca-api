@@ -2,6 +2,7 @@ package cobranca
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,41 +17,28 @@ import (
 )
 
 var (
-	ErrAssinatura = errors.New("assinatura do webhook inválida")
-	ErrCorpo      = errors.New("corpo do webhook ilegível")
+	ErrCorpo              = errors.New("corpo do webhook ilegível")
+	ErrPedidoDesconhecido = errors.New("o PagBank não conhece o pedido do webhook")
 )
 
 // Por quanto tempo depois da validade um QR ainda é consultado, para pegar
 // pagamento atrasado ou webhook perdido.
 const consultaAposValidade = 24 * time.Hour
 
-// ReceberWebhook confere a assinatura, guarda o aviso e concilia o pedido.
-func (s *Servico) ReceberWebhook(ctx context.Context, corpo []byte, assinatura string) error {
+// ReceberWebhook guarda o aviso e concilia o pedido que ele cita. O aviso
+// não é assinado (ADR 0013): do corpo sai só o id do pedido, e o estado vem
+// da consulta ao PagBank, feita com o nosso token. Um aviso forjado no
+// máximo provoca uma consulta.
+func (s *Servico) ReceberWebhook(ctx context.Context, corpo []byte) error {
 	if s.pb == nil {
 		return ErrIndisponivel
 	}
-	valida := false
-	for _, renovar := range []bool{false, true} {
-		chave, err := s.pb.ChaveWebhook(ctx, renovar)
-		if err != nil {
-			return err
-		}
-		if valida = pagbank.AssinaturaValida(chave, corpo, assinatura); valida {
-			break
-		}
-	}
 	var id int64
-	if err := s.pool.QueryRow(ctx, `INSERT INTO webhooks_recebidos (corpo, assinatura_valida)
-		VALUES ($1, $2) RETURNING id`, string(corpo), valida).Scan(&id); err != nil {
+	if err := s.pool.QueryRow(ctx, "INSERT INTO webhooks_recebidos (corpo) VALUES ($1) RETURNING id",
+		string(corpo)).Scan(&id); err != nil {
 		return err
 	}
-	if !valida {
-		return ErrAssinatura
-	}
-	err := ErrCorpo
-	if p, e := pagbank.LerPedido(corpo); e == nil {
-		err = s.Conciliar(ctx, p)
-	}
+	err := s.conciliarAviso(ctx, corpo)
 	if err != nil {
 		if _, e := s.pool.Exec(context.WithoutCancel(ctx),
 			"UPDATE webhooks_recebidos SET erro = $2 WHERE id = $1", id, err.Error()); e != nil {
@@ -58,6 +46,24 @@ func (s *Servico) ReceberWebhook(ctx context.Context, corpo []byte, assinatura s
 		}
 	}
 	return err
+}
+
+func (s *Servico) conciliarAviso(ctx context.Context, corpo []byte) error {
+	var aviso struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(corpo, &aviso); err != nil || aviso.ID == "" {
+		return ErrCorpo
+	}
+	p, err := s.pb.ConsultarPedido(ctx, aviso.ID)
+	var recusa pagbank.Erro
+	if errors.As(err, &recusa) {
+		return fmt.Errorf("%w: %s (%v)", ErrPedidoDesconhecido, aviso.ID, err)
+	}
+	if err != nil {
+		return err
+	}
+	return s.Conciliar(ctx, p)
 }
 
 // Conciliar aplica o estado de um pedido do PagBank. Depende só do estado

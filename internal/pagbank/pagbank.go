@@ -1,5 +1,6 @@
 // Package pagbank fala com a API do PagBank: pedidos com QR Pix, Checkout
-// para cartão, consulta de pedidos e validação dos webhooks.
+// para cartão e consulta de pedidos. O webhook não é assinado (ADR 0013): o
+// sistema só confia no pedido consultado.
 //
 // O resto do sistema depende só da interface Cliente; nos testes há um falso.
 // Os nomes de campo seguem a documentação lida em 05/12/2026; o que ela não
@@ -8,12 +9,8 @@ package pagbank
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -23,9 +20,6 @@ type Cliente interface {
 	ConsultarPedido(ctx context.Context, id string) (Pedido, error)
 	CriarCheckout(ctx context.Context, c NovoCheckout) (Checkout, error)
 	InativarCheckout(ctx context.Context, id string) error
-	// ChaveWebhook devolve a chave pública que assina os webhooks. Com
-	// renovar, ignora a guardada (o PagBank pode trocar a chave).
-	ChaveWebhook(ctx context.Context, renovar bool) (*ecdsa.PublicKey, error)
 }
 
 type Comprador struct {
@@ -139,21 +133,4 @@ func LerPedido(corpo []byte) (Pedido, error) {
 		p.QRTexto = j.QRCodes[0].Text
 	}
 	return p, nil
-}
-
-// AssinaturaValida confere o cabeçalho x-payload-signature: uma ou mais
-// assinaturas ECDSA (SHA-256, DER em base64) separadas por vírgula, sobre o
-// corpo cru. Basta uma valer.
-func AssinaturaValida(chave *ecdsa.PublicKey, corpo []byte, cabecalho string) bool {
-	if chave == nil {
-		return false
-	}
-	resumo := sha256.Sum256(corpo)
-	for a := range strings.SplitSeq(cabecalho, ",") {
-		sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a))
-		if err == nil && ecdsa.VerifyASN1(chave, resumo[:], sig) {
-			return true
-		}
-	}
-	return false
 }

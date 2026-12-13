@@ -60,10 +60,11 @@ func (s *Servidor) webhookPagBank(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "corpo grande demais", http.StatusRequestEntityTooLarge)
 		return
 	}
-	err = s.cobranca.ReceberWebhook(r.Context(), corpo, r.Header.Get("x-payload-signature"))
+	err = s.cobranca.ReceberWebhook(r.Context(), corpo)
 	switch {
-	case errors.Is(err, cobranca.ErrAssinatura):
-		http.Error(w, "assinatura inválida", http.StatusUnauthorized)
+	case errors.Is(err, cobranca.ErrPedidoDesconhecido):
+		slog.Warn("webhook do PagBank", "erro", err)
+		http.Error(w, "pedido desconhecido", http.StatusBadRequest)
 	case errors.Is(err, cobranca.ErrCorpo):
 		http.Error(w, "corpo inválido", http.StatusBadRequest)
 	case errors.Is(err, cobranca.ErrIndisponivel):

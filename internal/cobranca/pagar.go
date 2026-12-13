@@ -182,6 +182,9 @@ func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcel
 		return nil, err
 	}
 	descricao := fmt.Sprintf("Ingressos %s - parcela %d de %d", p.evento, p.numero, p.total)
+	// Daqui em diante nada depende de o comprador esperar: se ele fechar a
+	// página no meio da chamada, o PagBank pode criar o pedido mesmo assim, e
+	// só gravando a resposta o QR é reaproveitado. O cliente HTTP tem prazo.
 	semCancelar := context.WithoutCancel(ctx)
 	falhou := func(errPB error) (error, error) {
 		slog.Warn("criar no PagBank", "pedido", pedidoID, "erro", errPB)
@@ -189,7 +192,7 @@ func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcel
 		return errPB, err
 	}
 	if tipo == "pix" {
-		ped, err := s.pb.CriarPedidoPix(ctx, pagbank.NovoPix{ReferenceID: ref, Descricao: descricao,
+		ped, err := s.pb.CriarPedidoPix(semCancelar, pagbank.NovoPix{ReferenceID: ref, Descricao: descricao,
 			ValorCentavos: d.ValorCentavos, ValidoAte: validade, Comprador: p.comprador, NotificacaoURL: s.urlWebhook()})
 		if err != nil {
 			return falhou(err)
@@ -203,7 +206,7 @@ func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcel
 	if s.url != "" {
 		retorno = s.url + "/pagar/" + token
 	}
-	ch, err := s.pb.CriarCheckout(ctx, pagbank.NovoCheckout{ReferenceID: ref, Descricao: descricao,
+	ch, err := s.pb.CriarCheckout(semCancelar, pagbank.NovoCheckout{ReferenceID: ref, Descricao: descricao,
 		ValorCentavos: d.ValorCentavos, ValidoAte: validade, Comprador: p.comprador,
 		NotificacaoURL: s.urlWebhook(), RetornoURL: retorno})
 	if err != nil {

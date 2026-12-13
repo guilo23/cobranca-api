@@ -37,13 +37,11 @@ func TestFluxoDePagamentoPix(t *testing.T) {
 		t.Fatalf("imagem do QR: %d", resp.StatusCode)
 	}
 
-	// Webhook com assinatura falsa é recusado; com a verdadeira, quita.
+	// Aviso de pedido que o PagBank não conhece é recusado; o verdadeiro quita.
 	pedidos := pb.Pedidos()
-	corpoWebhook, assinatura := pb.Webhook(pb.Pagar(pedidos[0].ID, time.Now()))
-	enviar := func(sig string) int {
-		req, _ := http.NewRequest("POST", a.url+"/api/pagbank", bytes.NewReader(corpoWebhook))
+	enviar := func(corpo []byte) int {
+		req, _ := http.NewRequest("POST", a.url+"/api/pagbank", bytes.NewReader(corpo))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("x-payload-signature", sig)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -51,14 +49,15 @@ func TestFluxoDePagamentoPix(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	if got := enviar("MEUCIQ=="); got != http.StatusUnauthorized {
-		t.Fatalf("assinatura falsa: %d", got)
+	if got := enviar([]byte(`{"id":"ORDE_FALSO"}`)); got != http.StatusBadRequest {
+		t.Fatalf("pedido desconhecido: %d", got)
 	}
 	if a.status(t) != "aguardando_pagamento" {
-		t.Fatal("assinatura falsa mudou a venda")
+		t.Fatal("pedido desconhecido mudou a venda")
 	}
+	pago := pb.Webhook(pb.Pagar(pedidos[0].ID, time.Now()))
 	for range 2 {
-		if got := enviar(assinatura); got != http.StatusNoContent {
+		if got := enviar(pago); got != http.StatusNoContent {
 			t.Fatalf("webhook: %d", got)
 		}
 	}
@@ -70,8 +69,7 @@ func TestFluxoDePagamentoPix(t *testing.T) {
 	}
 
 	// Devolução bloqueia; o admin libera.
-	corpoWebhook, assinatura = pb.Webhook(pb.Devolver(pedidos[0].ID, 20000))
-	enviar(assinatura)
+	enviar(pb.Webhook(pb.Devolver(pedidos[0].ID, 20000)))
 	_, corpo = a.pedir(t, "GET", "/cobrancas", nil)
 	if !strings.Contains(corpo, "Entrada bloqueada") {
 		t.Fatal("bloqueio fora da tela")
