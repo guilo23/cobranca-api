@@ -14,7 +14,11 @@ func situacaoDoIngresso(l ingresso.Linha) string {
 	case l.IngressoID == nil:
 		return "não emitido"
 	case l.UsadoEm != nil:
-		return "usado em " + quando(*l.UsadoEm)
+		texto := "usado em " + quando(*l.UsadoEm)
+		if l.UsadoPor != nil && l.UsadoVia != nil {
+			texto += " por " + *l.UsadoPor + " (" + viaTexto(*l.UsadoVia) + ")"
+		}
+		return texto
 	case l.EmailStatus == nil:
 		return "emitido"
 	}
@@ -27,6 +31,13 @@ func situacaoDoIngresso(l ingresso.Linha) string {
 		return "emitido; o e-mail não saiu"
 	}
 	return "na fila de envio"
+}
+
+func viaTexto(v ingresso.Via) string {
+	if v == ingresso.PorCPF {
+		return "busca por CPF"
+	}
+	return "QR"
 }
 
 func podeReenviar(v aprovacao.Resumo, linhas []ingresso.Linha) bool {
@@ -66,6 +77,9 @@ templ paginaIngressos(v aprovacao.Resumo, linhas []ingresso.Linha, rc recados) {
 									<div class="acoes">
 										if l.IngressoID != nil {
 											<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/pdf") }>Baixar PDF</a>
+										}
+										if l.UsadoEm != nil {
+											<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/desfazer") }>Desfazer check-in</a>
 										}
 										if v.Status.Ativa() && l.PodeCorrigir() {
 											<a href={ templ.SafeURL(rotaVenda(v.ID, "/titulares/"+idTexto(l.TitularID))) }>Corrigir</a>

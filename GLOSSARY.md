@@ -69,7 +69,7 @@ Página do PagBank, de validade curta, para o pagamento no cartão.
 _Avoid_: Cobrança
 
 **Check-in**:
-Uso de um ingresso na portaria. Acontece uma única vez por ingresso.
+Uso de um ingresso na portaria. Acontece uma única vez por ingresso, a não ser que o admin desfaça.
 _Avoid_: Validação, baixa do ingresso
 
 **Portaria**:

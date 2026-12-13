@@ -21,7 +21,9 @@ de negócio (pergunte) e só marque a fase com os testes passando.
 - `make run`: sobe o Postgres e roda a aplicação local (lê o `.env`)
 - `make gerar`: regenera os `*_templ.go` depois de editar um `.templ`
 - `docker compose up -d --build`: aplicação e banco em contêiner
-- `docker compose run --rm app criar-usuario -email X -nome Y`
+- `docker compose run --rm app criar-usuario -email X -nome Y -papel admin|portaria`
+- `docker compose run --rm app trocar-senha -email X` e `desativar-usuario -email X [-reativar]`:
+  encerram as sessões abertas
 - `docker compose run --rm app autorizar-gmail`: gera o `GMAIL_REFRESH_TOKEN`
 - `scripts/backup.sh` e `scripts/restaurar.sh ARQUIVO`: ver `docs/producao.md`
 
@@ -32,7 +34,8 @@ de negócio (pergunte) e só marque a fase com os testes passando.
 - Datas em America/Sao_Paulo (`evento.Fuso`); no banco, `timestamptz`.
 - SQL à mão com pgx. Migrations goose em `internal/banco/migrations`; nunca edite
   uma já aplicada, crie outra. Cada fase cria só as tabelas que usa.
-- Rotas só na lista `rotas()` de `internal/web`. Exigem login por padrão.
+- Rotas só na lista `rotas()` de `internal/web`. Só o admin acessa, por padrão;
+  `logados` abre também para a portaria, e `todos` dispensa o login.
 - Formulários POST comuns; CSRF por `http.CrossOriginProtection`. A CSP não
   permite script nem estilo inline. HTMX ainda não foi incluído.
 - Os `*_templ.go` gerados vão para o git.

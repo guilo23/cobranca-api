@@ -81,6 +81,8 @@ type Linha struct {
 	Nome, CPF  string
 	IngressoID *int64 // nulo antes do 1º pagamento ou com a venda cancelada
 	UsadoEm    *time.Time
+	UsadoPor   *string
+	UsadoVia   *Via
 	// Último e-mail deste ingresso.
 	EmailStatus *string
 	EnviadoEm   *time.Time
@@ -91,8 +93,9 @@ func (l Linha) PodeCorrigir() bool { return l.UsadoEm == nil }
 
 // Listar devolve os titulares da venda, na ordem do formulário.
 func (s *Servico) Listar(ctx context.Context, vendaID int64) ([]Linha, error) {
-	linhas, err := s.pool.Query(ctx, `SELECT t.id, t.nome, t.cpf, i.id, i.usado_em, m.status, m.enviado_em
+	linhas, err := s.pool.Query(ctx, `SELECT t.id, t.nome, t.cpf, i.id, i.usado_em, u.nome, i.usado_via, m.status, m.enviado_em
 		FROM titulares t LEFT JOIN ingressos i ON i.titular_id = t.id AND i.invalidado_em IS NULL
+		LEFT JOIN usuarios u ON u.id = i.usado_por
 		LEFT JOIN LATERAL (SELECT status, enviado_em FROM emails WHERE ingresso_id = i.id
 			ORDER BY id DESC LIMIT 1) m ON true
 		WHERE t.venda_id = $1 ORDER BY t.id`, vendaID)

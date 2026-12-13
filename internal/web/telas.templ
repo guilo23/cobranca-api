@@ -74,6 +74,7 @@ templ painel(titulo string) {
 				<a href="/aprovacoes">Aprovações</a>
 				<a href="/cobrancas">Cobranças</a>
 				<a href="/alertas">Alertas</a>
+				<a href="/portaria">Portaria</a>
 				<form method="post" action="/logout">
 					<button type="submit">Sair</button>
 				</form>
@@ -226,6 +227,7 @@ templ paginaEvento(e evento.Evento, pdfsAntigos int, rc recados) {
 				}
 				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/links")) }>Histórico de links</a>
 				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/editar")) }>Editar evento</a>
+				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/lista-da-portaria")) }>Lista da portaria (PDF)</a>
 				if e.Status == evento.Publicado {
 					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/rascunho")) }>
 						<button class="secundario" type="submit">Voltar para rascunho</button>

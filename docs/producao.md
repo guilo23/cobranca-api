@@ -129,6 +129,14 @@ estavam na fila no momento do backup saem de novo, e os cancelamentos por atraso
 rodam. Pagamentos feitos depois do backup precisam ser conferidos com o extrato
 do PagBank.
 
+## Portaria
+
+- Crie um usuário por pessoa, com `-papel portaria`, e desative depois do evento:
+  `docker compose run --rm app desativar-usuario -email X`.
+- A câmera só abre com HTTPS. Teste antes no celular e na internet do local.
+- No dia, baixe e imprima a "Lista da portaria (PDF)" na página do evento, o mais
+  perto possível da abertura: ela mostra os bloqueios da hora em que foi gerada.
+
 ## Monitoramento
 
 - Monitor externo em `https://DOMINIO/saude`: 200 se a aplicação e o banco

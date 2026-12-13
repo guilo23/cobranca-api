@@ -68,6 +68,14 @@ func (a *ambiente) texto(sql string, args ...any) (s string) {
 	return s
 }
 
+// usar marca um ingresso como usado, direto no banco.
+func (a *ambiente) usar(ingressoID int64) {
+	a.t.Helper()
+	a.exec(`INSERT INTO usuarios (email, nome, senha_hash, papel) VALUES ('p@x.com', 'Porteiro', 'x', 'portaria')
+		ON CONFLICT DO NOTHING`)
+	a.exec("UPDATE ingressos SET usado_em = now(), usado_por = 1, usado_via = 'qr' WHERE id = $1", ingressoID)
+}
+
 // cpf gera um CPF válido diferente a cada chamada.
 func (a *ambiente) cpf() string {
 	a.n++
@@ -257,7 +265,7 @@ func TestReenvioMantemOQR(t *testing.T) {
 	a := montar(t)
 	id := a.paga(3)
 	antes := a.texto("SELECT string_agg(token, ' ' ORDER BY id) FROM ingressos")
-	a.exec("UPDATE ingressos SET usado_em = now() WHERE id = $1", *a.linhas(id)[2].IngressoID)
+	a.usar(*a.linhas(id)[2].IngressoID)
 	enviadas := len(a.caixa.Enviadas())
 
 	for range 2 { // dois cliques: o segundo troca o e-mail que ainda está na fila
@@ -339,7 +347,7 @@ func TestCorrecaoRecusada(t *testing.T) {
 	if err := a.ingressos.CorrigirTitular(ctx, id, l[0].TitularID, "Ana Maria", l[0].CPF); err != nil {
 		t.Fatal(err)
 	}
-	a.exec("UPDATE ingressos SET usado_em = now() WHERE id = $1", *l[1].IngressoID)
+	a.usar(*l[1].IngressoID)
 	recusou(t, a.ingressos.CorrigirTitular(ctx, id, l[1].TitularID, "Bia", l[1].CPF), "já foi usado")
 	if err := a.ingressos.CorrigirTitular(ctx, outra, l[1].TitularID, "Bia", l[1].CPF); !errors.Is(err, ingresso.ErrNaoEncontrado) {
 		t.Fatalf("titular de outra venda: %v", err)
@@ -533,7 +541,7 @@ func TestMudarDataOuLocalAvisaEReenvia(t *testing.T) {
 	}
 
 	// Outra mudança desatualiza de novo; ingresso usado não conta.
-	a.exec("UPDATE ingressos SET usado_em = now() WHERE id = $1", *a.linhas(id)[0].IngressoID)
+	a.usar(*a.linhas(id)[0].IngressoID)
 	mudar(func(f *evento.Formulario) { f.Data = "2030-06-11T20:00" })
 	if antigos() != 2 { // o outro da 1ª venda e o da 2ª
 		t.Fatalf("antigos = %d", antigos())

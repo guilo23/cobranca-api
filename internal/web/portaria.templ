@@ -1,0 +1,194 @@
+package web
+
+import (
+	"github.com/guilo23/cobranca-api/internal/ingresso"
+)
+
+// resposta é o resultado de uma leitura, busca ou check-in.
+type resposta struct {
+	Entrada    ingresso.Entrada
+	Via        ingresso.Via
+	Registrada bool // o check-in acabou de ser feito
+	CPFErrado  bool // CPF digitado inválido: nem procurou
+}
+
+// cor da resposta: verde libera, amarelo pede o responsável, vermelho barra.
+func (r resposta) cor() string {
+	switch {
+	case r.Registrada:
+		return "registrada" // verde cheio: não se confunde com o liberado sem confirmar
+	case r.CPFErrado:
+		return "amarelo"
+	case r.Entrada.Situacao == ingresso.Liberado && r.Entrada.NoPeriodo:
+		return "verde"
+	case r.Entrada.Situacao == ingresso.Liberado, r.Entrada.Situacao == ingresso.Bloqueado:
+		return "amarelo"
+	}
+	return "vermelho"
+}
+
+func (r resposta) titulo() string {
+	switch {
+	case r.Registrada:
+		return "✓ Entrada registrada"
+	case r.CPFErrado:
+		return "CPF inválido"
+	}
+	switch r.Entrada.Situacao {
+	case ingresso.Liberado:
+		if !r.Entrada.NoPeriodo {
+			return "Fora do horário de check-in"
+		}
+		return "Liberado: falta confirmar"
+	case ingresso.Bloqueado:
+		return "Entrada bloqueada"
+	case ingresso.Usado:
+		return "Ingresso já usado"
+	case ingresso.OutroEvento:
+		return "Ingresso de outro evento"
+	}
+	return "Ingresso inválido"
+}
+
+func (r resposta) detalhe() string {
+	switch {
+	case r.Registrada:
+		return "Pode entrar."
+	case r.CPFErrado:
+		return "Confira os números e busque de novo."
+	}
+	switch r.Entrada.Situacao {
+	case ingresso.Liberado:
+		if !r.Entrada.NoPeriodo {
+			return "O ingresso é válido, mas a entrada só é registrada de 12 horas antes a 24 horas depois do início do evento."
+		}
+		return "Confira o documento e toque em \"Confirmar entrada\" antes de deixar entrar."
+	case ingresso.Bloqueado:
+		return "Procure o responsável."
+	case ingresso.Usado:
+		return "Entrada registrada em " + quando(*r.Entrada.UsadoEm) + "."
+	case ingresso.OutroEvento:
+		return "Este QR não vale para o evento escolhido."
+	}
+	if r.Via == ingresso.PorCPF {
+		return "Nenhum ingresso válido com este CPF neste evento."
+	}
+	return "Este QR não vale. Peça o PDF mais recente ou busque pelo CPF."
+}
+
+templ portaria(titulo string, admin bool) {
+	@base(titulo) {
+		<header class="menu topo">
+			<strong>Portaria</strong>
+			<a href="/portaria">Eventos</a>
+			if admin {
+				<a href="/eventos">Painel</a>
+			}
+			<form method="post" action="/logout">
+				<button type="submit">Sair</button>
+			</form>
+		</header>
+		<main class="portaria">
+			{ children... }
+		</main>
+	}
+}
+
+templ paginaPortaria(eventos []ingresso.EventoDaPortaria, admin bool) {
+	@portaria("Portaria", admin) {
+		<h1>Escolha o evento</h1>
+		if len(eventos) == 0 {
+			<p class="cartao">Nenhum evento com check-in agora.</p>
+		}
+		for _, e := range eventos {
+			<a class="cartao escolha" href={ templ.SafeURL(rotaPortaria(e.ID, "")) }>
+				<strong>{ e.Nome }</strong>
+				<span>{ quando(e.Data) } · { e.Local }</span>
+			</a>
+		}
+	}
+}
+
+// paginaLeitor funciona sem JavaScript pela busca por CPF; com ele, leitor.js
+// lê o QR pela câmera e troca só o #resultado, sem fechar a câmera.
+templ paginaLeitor(e ingresso.EventoDaPortaria, admin bool, r *resposta) {
+	@portaria(e.Nome, admin) {
+		<h1>{ e.Nome }</h1>
+		<p>{ quando(e.Data) } · { e.Local }</p>
+		<div id="resultado" aria-live="assertive">
+			if r != nil {
+				@mostrarResposta(e.ID, *r)
+			}
+		</div>
+		<section class="cartao leitor" id="leitor" data-consultar={ rotaPortaria(e.ID, "/consultar") } hidden>
+			<video id="camera" playsinline muted></video>
+			<p id="estado-da-camera" role="status">Abrindo a câmera…</p>
+			<button type="button" id="abrir-camera" hidden>Abrir a câmera</button>
+		</section>
+		<form class="cartao" method="post" action={ templ.SafeURL(rotaPortaria(e.ID, "/consultar")) }>
+			<label>
+				Sem o QR? Busque pelo CPF do titular
+				<input type="text" name="cpf" required inputmode="numeric" maxlength="14" autocomplete="off"/>
+			</label>
+			<button type="submit">Buscar</button>
+		</form>
+		<script src="/static/jsqr/jsQR.js" defer></script>
+		<script src="/static/leitor.js" defer></script>
+	}
+}
+
+templ mostrarResposta(eventoID int64, r resposta) {
+	<section class={ "cartao", "resposta", r.cor() }>
+		<h2>{ r.titulo() }</h2>
+		if r.Entrada.Titular != "" {
+			<p class="titular">
+				{ r.Entrada.Titular }
+				<br/>
+				CPF { r.Entrada.CPF }
+			</p>
+		}
+		<p>{ r.detalhe() }</p>
+		if r.Via == ingresso.PorCPF && !r.Registrada && r.Entrada.Situacao == ingresso.Liberado && r.Entrada.NoPeriodo {
+			<p><strong>Sem o QR, só libere com o documento na mão.</strong></p>
+		}
+		<div class="acoes">
+			if !r.Registrada && r.Entrada.Situacao == ingresso.Liberado && r.Entrada.NoPeriodo {
+				<form method="post" action={ templ.SafeURL(rotaPortaria(eventoID, "/entrada")) }>
+					<input type="hidden" name="ingresso" value={ idTexto(r.Entrada.IngressoID) }/>
+					<input type="hidden" name="via" value={ string(r.Via) }/>
+					<button type="submit">Confirmar entrada</button>
+				</form>
+			}
+			<a class="botao secundario" data-proximo href={ templ.SafeURL(rotaPortaria(eventoID, "")) }>Ler o próximo</a>
+		</div>
+	</section>
+}
+
+templ paginaSemAcesso() {
+	@portaria("Sem acesso", false) {
+		<h1>Sem acesso</h1>
+		<p class="cartao">Seu usuário só acessa a portaria. <a href="/portaria">Ir para a portaria</a></p>
+	}
+}
+
+templ paginaDesfazerEntrada(c ingresso.CheckIn, motivo, erro string) {
+	@painel("Desfazer check-in") {
+		<form class="cartao" method="post" action={ templ.SafeURL("/ingressos/" + idTexto(c.IngressoID) + "/desfazer") }>
+			<p>
+				{ c.Titular } entrou em { quando(c.UsadoEm) }, registrado por { c.UsadoPor } ({ viaTexto(c.UsadoVia) }).
+				O mesmo QR volta a valer uma entrada.
+			</p>
+			<label>
+				Motivo
+				<input type="text" name="motivo" value={ motivo } required maxlength="500"/>
+				if erro != "" {
+					<span class="erro">{ erro }</span>
+				}
+			</label>
+			<div class="acoes">
+				<button class="perigo" type="submit">Desfazer check-in</button>
+				<a href={ templ.SafeURL(rotaVenda(c.VendaID, "/ingressos")) }>Voltar</a>
+			</div>
+		</form>
+	}
+}

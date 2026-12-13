@@ -40,3 +40,30 @@ func TestMigrationDosIngressosVoltaEVai(t *testing.T) {
 		t.Fatalf("e-mails = %d, %v", n, err)
 	}
 }
+
+// Quem já tinha login vira admin, e a migration da portaria volta e vai.
+func TestMigrationDaPortaria(t *testing.T) {
+	ctx := context.Background()
+	p, db := provedor(t)
+	if _, err := p.UpTo(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO usuarios (email, nome, senha_hash) VALUES ('a@x.com', 'Ana', 'x')"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := p.UpTo(ctx, 13); err != nil {
+			t.Fatal(err)
+		}
+		var papel string
+		if err := db.QueryRowContext(ctx, "SELECT papel FROM usuarios").Scan(&papel); err != nil || papel != "admin" {
+			t.Fatalf("papel = %q, %v", papel, err)
+		}
+		if _, err := db.ExecContext(ctx, "INSERT INTO usuarios (email, nome, senha_hash) VALUES ('b@x.com', 'B', 'x')"); err == nil {
+			t.Fatal("usuário novo sem papel aceito")
+		}
+		if _, err := p.DownTo(ctx, 12); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

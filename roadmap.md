@@ -18,8 +18,8 @@ Stack: Go + PostgreSQL. Telas com templ + HTMX (sugestão). Valores em centavos 
 Extras depois do pacote: quem tem o pacote com o 1º pagamento feito recebe do admin um link de extras; a venda de extras é própria, ligada à do pacote, e segue do passo 3 em diante (com aprovação manual).
 
 ## Acesso ao painel
-- Usuários criados pelo comando `criar-usuario`, com papel admin ou portaria; não há cadastro pela web.
-- Portaria só acessa o leitor de QR e a busca por CPF, que mostra nome do titular, CPF mascarado e se o ingresso está liberado, usado ou bloqueado (sem valores nem dados do comprador).
+- Usuários criados pelo comando `criar-usuario`, com papel admin ou portaria; não há cadastro pela web. `trocar-senha` e `desativar-usuario` (com `-reativar`) encerram as sessões abertas. O papel é conferido a cada acesso.
+- Portaria só acessa o leitor de QR e a busca por CPF, que mostra nome do titular, CPF mascarado e se o ingresso está liberado, usado ou bloqueado (sem valores, motivo do bloqueio nem dados do comprador). O resto do painel responde 403. O admin também usa a portaria.
 - Senha de 8 caracteres no mínimo e 72 bytes no máximo. Sessão de 12 horas.
 - Limite de 10 senhas erradas em 15 minutos por IP; acima disso, o login recusa até a senha certa. Login certo não conta. Não há limite por e-mail: qualquer um poderia trancar a conta do admin.
 
@@ -123,7 +123,11 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - "Ingressos" na lista de vendas: situação de cada ingresso, "Baixar PDF" (só admin), "Reenviar ingressos" (mesmos QRs) e "Corrigir" o titular. Ingresso usado não é reenviado nem corrigido.
 - Correção do titular: nome ou CPF, com as mesmas validações do formulário. Invalida o QR antigo, guarda os dados de antes e envia um PDF novo. Do 1º titular do pacote (o comprador) só o nome muda; com o CPF errado, cancela e vende de novo. Antes do 1º pagamento, só corrige os dados.
 - Somente online; uso único; cancelamento invalida o QR.
-- Bloqueia só os ingressos da venda com parcela em atraso ou com devolução avisada pelo PagBank ainda não liberada.
+- Check-in em dois passos: ler o QR (ou buscar o CPF) só consulta; "Confirmar entrada" registra hora, quem registrou e se foi por QR ou CPF. A busca por CPF serve para quem está sem o QR, com o documento na mão.
+- A portaria escolhe o evento (com um só, abre direto); ingresso de outro evento é recusado. Registra entradas de 12 horas antes a 24 horas depois do início do evento; fora disso, só consulta.
+- Desfazer o check-in: só o admin, em "Ingressos", com motivo. O mesmo QR volta a valer, e o check-in desfeito fica registrado.
+- Sem internet não há check-in: no evento, o admin baixa a "Lista da portaria (PDF)", com nome, CPF mascarado, bloqueios e um quadrado para marcar. As entradas marcadas no papel não voltam sozinhas para o sistema.
+- O bloqueio é calculado na hora da leitura, sem esperar o agendador. Bloqueia só os ingressos da venda com parcela em atraso ou com devolução avisada pelo PagBank ainda não liberada.
 - Um ingresso ativo por CPF de titular no evento (formulário e correção); venda cancelada ou expirada libera o CPF. A mensagem de recusa não revela quem usa o CPF.
 - Mudança de data ou local com ingressos emitidos: alerta com o número de PDFs desatualizados e ação "Reenviar ingressos" na página do evento, que reenvia só os desatualizados (QRs não mudam). Cancelar o evento inteiro fica fora do MVP.
 
@@ -166,7 +170,7 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 6. Parcelas, atraso e cancelamento. Tela: "Cancelar venda" na lista de vendas. Testes: agendador duas vezes não duplica; calendário a partir do 1º pagamento; meses curtos; mínimo de 15 dias até a 2ª; dia 1 a 4 só pelo link que permite; e-mail 7 dias antes; casos de multa e juros; inadimplência só termina sem parcela em atraso; cancelamento aos 3 meses; cancelamento manual.
 - [x] 6b. Pacotes e ingressos extras (ADR 0012). Sem vendas reais: o banco é resetado e a migration nova recusa rodar com vendas. O evento troca o preço por preço do pacote, ingressos no pacote e preço do extra; a venda ganha tipo, cópia dos preços, extras e a venda do pacote. Telas: evento, formulário de compra, link e formulário de extras, coluna e botão na lista de vendas. Testes: total (tabela: só pacote, pacote + N extras, só extras, Pix parcelado no mínimo por parcela); envios simultâneos do mesmo CPF compram um pacote só; segundo pacote recusado; pacote cancelado, rejeitado ou expirado libera o CPF; link de extras recusado sem pacote ativo; limite somando os extras de todas as vendas, com o restante correto e o limite exato aceito; extras simultâneos não estouram limite nem capacidade; brindes contam na capacidade; mudar preços do evento não altera vendas; cancelar o pacote cancela os extras; 1º titular é o comprador.
 - [x] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
-- [ ] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
+- [x] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [ ] 9. Visão geral, detalhe da venda, resumo do evento, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.
 
 ## Lançamento

@@ -31,7 +31,7 @@ func montar(t *testing.T) ambiente {
 
 func montarCom(t *testing.T, pool *pgxpool.Pool, op Opcoes) ambiente {
 	t.Helper()
-	if err := auth.Novo(pool).Criar(context.Background(), "admin@exemplo.com", "Admin", "senha-correta"); err != nil {
+	if err := auth.Novo(pool).Criar(context.Background(), "admin@exemplo.com", "Admin", "senha-correta", auth.Admin); err != nil {
 		t.Fatal(err)
 	}
 	srv := Novo(pool, op)
@@ -99,12 +99,12 @@ func TestAcessoSemLoginRecusado(t *testing.T) {
 	a := montar(t)
 	var publicas []string
 	for _, r := range a.srv.rotas() {
-		if r.publica {
+		if r.acesso == todos {
 			publicas = append(publicas, r.padrao)
 			continue
 		}
 		metodo, caminho, _ := strings.Cut(r.padrao, " ")
-		caminho = strings.NewReplacer("{id}", "1", "{$}", "").Replace(caminho)
+		caminho = strings.NewReplacer("{id}", "1", "{titular}", "1", "{$}", "").Replace(caminho)
 		resp, _ := a.pedir(t, metodo, caminho, url.Values{"nome": {"invasor"}})
 		recusado(t, resp, r.padrao)
 	}

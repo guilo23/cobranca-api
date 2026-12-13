@@ -15,7 +15,7 @@ func TestUsuarios(t *testing.T) {
 	pool := testebanco.Migrado(t)
 	u := auth.Novo(pool)
 
-	if err := u.Criar(ctx, " Admin@Exemplo.com ", "Admin", "senha-correta"); err != nil {
+	if err := u.Criar(ctx, " Admin@Exemplo.com ", "Admin", "senha-correta", auth.Admin); err != nil {
 		t.Fatal(err)
 	}
 
@@ -47,8 +47,58 @@ func TestUsuarios(t *testing.T) {
 		{"b@exemplo.com", "B", strings.Repeat("a", 73), auth.ErrSenhaLonga},
 	}
 	for _, c := range erros {
-		if err := u.Criar(ctx, c.email, c.nome, c.senha); !errors.Is(err, c.quer) {
+		if err := u.Criar(ctx, c.email, c.nome, c.senha, auth.Admin); !errors.Is(err, c.quer) {
 			t.Errorf("Criar(%q, %q) = %v; quer %v", c.email, c.nome, err, c.quer)
+		}
+	}
+}
+
+func TestPapelSenhaEDesativacao(t *testing.T) {
+	ctx := context.Background()
+	u := auth.Novo(testebanco.Migrado(t))
+	if err := u.Criar(ctx, "p@x.com", "Porteiro", "senha-antiga", "gerente"); !errors.Is(err, auth.ErrPapel) {
+		t.Fatalf("papel inválido: %v", err)
+	}
+	if err := u.Criar(ctx, "p@x.com", "Porteiro", "senha-antiga", auth.Portaria); err != nil {
+		t.Fatal(err)
+	}
+	antes, err := u.Autenticar(ctx, "p@x.com", "senha-antiga")
+	if err != nil || antes.Papel != auth.Portaria || antes.Nome != "Porteiro" {
+		t.Fatalf("%+v %v", antes, err)
+	}
+
+	if err := u.TrocarSenha(ctx, "p@x.com", "curta"); !errors.Is(err, auth.ErrSenhaCurta) {
+		t.Fatalf("senha curta: %v", err)
+	}
+	if err := u.TrocarSenha(ctx, " P@X.com ", "senha-nova"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Autenticar(ctx, "p@x.com", "senha-antiga"); !errors.Is(err, auth.ErrCredenciais) {
+		t.Fatalf("senha antiga: %v", err)
+	}
+	depois, err := u.Autenticar(ctx, "p@x.com", "senha-nova")
+	if err != nil || depois.Versao == antes.Versao {
+		t.Fatalf("sessões antigas continuam valendo: %+v %v", depois, err)
+	}
+
+	if err := u.Desativar(ctx, "p@x.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Autenticar(ctx, "p@x.com", "senha-nova"); !errors.Is(err, auth.ErrCredenciais) {
+		t.Fatalf("desativado entrou: %v", err)
+	}
+	if _, achou, err := u.Obter(ctx, depois.ID); achou || err != nil {
+		t.Fatalf("desativado: %v %v", achou, err)
+	}
+	if err := u.Reativar(ctx, "p@x.com"); err != nil {
+		t.Fatal(err)
+	}
+	if us, achou, err := u.Obter(ctx, depois.ID); !achou || err != nil || us.Versao == depois.Versao {
+		t.Fatalf("reativado: %+v %v %v", us, achou, err)
+	}
+	for _, err := range []error{u.TrocarSenha(ctx, "z@x.com", "senha-nova"), u.Desativar(ctx, "z@x.com"), u.Reativar(ctx, "z@x.com")} {
+		if !errors.Is(err, auth.ErrDesconhecido) {
+			t.Errorf("e-mail desconhecido: %v", err)
 		}
 	}
 }

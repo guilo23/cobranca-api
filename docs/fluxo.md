@@ -69,7 +69,7 @@ flowchart TD
     end
 
     %% ---------- Portaria ----------
-    PAGA --> Z["Check-in na portaria pelo QR (Fase 8)"]
+    PAGA --> Z["Check-in na portaria,<br/>pelo QR ou pelo CPF do titular"]
     R --> Z
 
     classDef fim fill:#fde2e2,stroke:#c0392b,color:#000

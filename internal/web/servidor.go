@@ -31,6 +31,7 @@ var estaticos embed.FS
 
 const (
 	chaveUsuario = "usuario_id"
+	chaveVersao  = "versao_sessao"
 	chaveAviso   = "aviso"
 	chaveRecusa  = "recusa"
 	chaveLink    = "link"
@@ -101,65 +102,83 @@ func Novo(pool *pgxpool.Pool, op Opcoes) *Servidor {
 // Fechar para a limpeza periódica de sessões.
 func (s *Servidor) Fechar() { s.store.StopCleanup() }
 
+// acesso diz quem usa uma rota. O valor zero é o mais restrito.
+type acesso int
+
+const (
+	soAdmin acesso = iota
+	logados        // admin e portaria
+	todos          // sem login
+)
+
 type rota struct {
 	padrao  string
-	publica bool
+	acesso  acesso
 	handler http.HandlerFunc
 }
 
-// rotas é a lista única de rotas: tudo que não for marcado como público exige login.
+// rotas é a lista única de rotas. Só a portaria e o que o comprador usa saem
+// do soAdmin.
 func (s *Servidor) rotas() []rota {
 	return []rota{
-		{"GET /static/", true, http.FileServerFS(estaticos).ServeHTTP},
-		{"GET /saude", true, s.saude},
-		{"GET /login", true, s.telaLogin},
-		{"POST /login", true, s.entrar},
+		{"GET /static/", todos, http.FileServerFS(estaticos).ServeHTTP},
+		{"GET /saude", todos, s.saude},
+		{"GET /login", todos, s.telaLogin},
+		{"POST /login", todos, s.entrar},
 		// Do comprador; protegidas pelo token do link.
-		{"GET /comprar/{token}", true, s.telaCompra},
-		{"POST /comprar/{token}", true, s.enviarCompra},
-		{"GET /formulario/{token}", true, s.telaFormulario},
-		{"POST /formulario/{token}", true, s.enviarFormulario},
-		{"GET /pagar/{token}", true, s.telaPagar},
-		{"GET /pagar/{token}/qr.png", true, s.imagemQR},
+		{"GET /comprar/{token}", todos, s.telaCompra},
+		{"POST /comprar/{token}", todos, s.enviarCompra},
+		{"GET /formulario/{token}", todos, s.telaFormulario},
+		{"POST /formulario/{token}", todos, s.enviarFormulario},
+		{"GET /pagar/{token}", todos, s.telaPagar},
+		{"GET /pagar/{token}/qr.png", todos, s.imagemQR},
 		// Do PagBank; exige assinatura válida.
-		{"POST /api/pagbank", true, s.webhookPagBank},
-		{"POST /logout", false, s.sair},
-		{"GET /{$}", false, func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/eventos", http.StatusSeeOther)
+		{"POST /api/pagbank", todos, s.webhookPagBank},
+		{"POST /logout", logados, s.sair},
+		{"GET /{$}", logados, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, inicio(usuarioDe(r).Papel), http.StatusSeeOther)
 		}},
-		{"GET /eventos", false, s.listarEventos},
-		{"GET /eventos/novo", false, s.telaNovoEvento},
-		{"POST /eventos", false, s.criarEvento},
-		{"GET /eventos/{id}", false, s.detalharEvento},
-		{"GET /eventos/{id}/editar", false, s.telaEditarEvento},
-		{"GET /eventos/{id}/links", false, s.telaHistoricoDeLinks},
-		{"GET /eventos/{id}/links/novo", false, s.telaNovoLink},
-		{"POST /eventos/{id}", false, s.atualizarEvento},
-		{"POST /eventos/{id}/publicar", false, s.publicarEvento},
-		{"POST /eventos/{id}/rascunho", false, s.despublicarEvento},
-		{"POST /eventos/{id}/links", false, s.gerarLinkDeCompra},
-		{"POST /links/{id}/revogar", false, s.revogarLinkDeCompra},
-		{"POST /vendas/{id}/link-de-extras", false, s.gerarLinkDeExtras},
-		{"GET /vendas", false, s.telaVendas},
-		{"GET /vendas.csv", false, s.exportarVendas},
-		{"GET /alertas", false, s.telaAlertas},
-		{"GET /aprovacoes", false, s.telaAprovacoes},
-		{"POST /vendas/{id}/aprovar", false, s.aprovarVenda},
-		{"POST /vendas/{id}/rejeitar", false, s.rejeitarVenda},
-		{"GET /cobrancas", false, s.telaCobrancas},
-		{"POST /vendas/{id}/reenviar-formulario", false, s.reenviarFormulario},
-		{"GET /vendas/{id}/expirar", false, s.telaExpirar},
-		{"POST /vendas/{id}/expirar", false, s.expirarVenda},
-		{"GET /vendas/{id}/cancelar", false, s.telaCancelar},
-		{"POST /vendas/{id}/cancelar", false, s.cancelarVenda},
-		{"POST /vendas/{id}/link-pagamento", false, s.novoLinkPagamento},
-		{"POST /vendas/{id}/liberar-entrada", false, s.liberarEntrada},
-		{"GET /vendas/{id}/ingressos", false, s.telaIngressos},
-		{"POST /vendas/{id}/ingressos/reenviar", false, s.reenviarIngressos},
-		{"GET /vendas/{id}/titulares/{titular}", false, s.telaCorrigirTitular},
-		{"POST /vendas/{id}/titulares/{titular}", false, s.corrigirTitular},
-		{"GET /ingressos/{id}/pdf", false, s.baixarIngresso},
-		{"POST /eventos/{id}/reenviar-ingressos", false, s.reenviarDesatualizados},
+		// Da portaria: só o que ela precisa para liberar ou barrar.
+		{"GET /portaria", logados, s.telaPortaria},
+		{"GET /portaria/{id}", logados, s.telaLeitor},
+		{"POST /portaria/{id}/consultar", logados, s.consultarEntrada},
+		{"POST /portaria/{id}/entrada", logados, s.registrarEntrada},
+		{"GET /eventos", soAdmin, s.listarEventos},
+		{"GET /eventos/novo", soAdmin, s.telaNovoEvento},
+		{"POST /eventos", soAdmin, s.criarEvento},
+		{"GET /eventos/{id}", soAdmin, s.detalharEvento},
+		{"GET /eventos/{id}/editar", soAdmin, s.telaEditarEvento},
+		{"GET /eventos/{id}/links", soAdmin, s.telaHistoricoDeLinks},
+		{"GET /eventos/{id}/links/novo", soAdmin, s.telaNovoLink},
+		{"POST /eventos/{id}", soAdmin, s.atualizarEvento},
+		{"POST /eventos/{id}/publicar", soAdmin, s.publicarEvento},
+		{"POST /eventos/{id}/rascunho", soAdmin, s.despublicarEvento},
+		{"POST /eventos/{id}/links", soAdmin, s.gerarLinkDeCompra},
+		{"POST /links/{id}/revogar", soAdmin, s.revogarLinkDeCompra},
+		{"POST /vendas/{id}/link-de-extras", soAdmin, s.gerarLinkDeExtras},
+		{"GET /vendas", soAdmin, s.telaVendas},
+		{"GET /vendas.csv", soAdmin, s.exportarVendas},
+		{"GET /alertas", soAdmin, s.telaAlertas},
+		{"GET /aprovacoes", soAdmin, s.telaAprovacoes},
+		{"POST /vendas/{id}/aprovar", soAdmin, s.aprovarVenda},
+		{"POST /vendas/{id}/rejeitar", soAdmin, s.rejeitarVenda},
+		{"GET /cobrancas", soAdmin, s.telaCobrancas},
+		{"POST /vendas/{id}/reenviar-formulario", soAdmin, s.reenviarFormulario},
+		{"GET /vendas/{id}/expirar", soAdmin, s.telaExpirar},
+		{"POST /vendas/{id}/expirar", soAdmin, s.expirarVenda},
+		{"GET /vendas/{id}/cancelar", soAdmin, s.telaCancelar},
+		{"POST /vendas/{id}/cancelar", soAdmin, s.cancelarVenda},
+		{"POST /vendas/{id}/link-pagamento", soAdmin, s.novoLinkPagamento},
+		{"POST /vendas/{id}/liberar-entrada", soAdmin, s.liberarEntrada},
+		{"GET /vendas/{id}/ingressos", soAdmin, s.telaIngressos},
+		{"POST /vendas/{id}/ingressos/reenviar", soAdmin, s.reenviarIngressos},
+		{"GET /vendas/{id}/titulares/{titular}", soAdmin, s.telaCorrigirTitular},
+		{"POST /vendas/{id}/titulares/{titular}", soAdmin, s.corrigirTitular},
+		{"GET /ingressos/{id}/pdf", soAdmin, s.baixarIngresso},
+		{"GET /ingressos/{id}/desfazer", soAdmin, s.telaDesfazerEntrada},
+		{"POST /ingressos/{id}/desfazer", soAdmin, s.desfazerEntrada},
+		{"POST /eventos/{id}/reenviar-ingressos", soAdmin, s.reenviarDesatualizados},
+		{"GET /eventos/{id}/lista-da-portaria", soAdmin, s.baixarListaDaPortaria},
 	}
 }
 
@@ -167,10 +186,10 @@ func (s *Servidor) rotas() []rota {
 func (s *Servidor) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, r := range s.rotas() {
-		if r.publica {
+		if r.acesso == todos {
 			mux.Handle(r.padrao, r.handler)
 		} else {
-			mux.Handle(r.padrao, s.exigirLogin(r.handler))
+			mux.Handle(r.padrao, s.exigirLogin(r.acesso, r.handler))
 		}
 	}
 	protegido := http.NewCrossOriginProtection().Handler(s.sessoes.LoadAndSave(mux))
@@ -186,15 +205,52 @@ func cabecalhos(prox http.Handler) http.Handler {
 	})
 }
 
-func (s *Servidor) exigirLogin(prox http.Handler) http.Handler {
+type chaveDoContexto struct{}
+
+// usuarioDe devolve quem fez a requisição. Só existe depois de exigirLogin.
+func usuarioDe(r *http.Request) auth.Usuario {
+	us, _ := r.Context().Value(chaveDoContexto{}).(auth.Usuario)
+	return us
+}
+
+// exigirLogin lê o usuário no banco a cada requisição: papel novo, senha
+// trocada e usuário desativado valem na hora.
+func (s *Servidor) exigirLogin(a acesso, prox http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.sessoes.GetInt64(r.Context(), chaveUsuario) == 0 {
+		ctx := r.Context()
+		w.Header().Set("Cache-Control", "no-store")
+		id := s.sessoes.GetInt64(ctx, chaveUsuario)
+		if id == 0 {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		prox.ServeHTTP(w, r)
+		us, achou, err := s.usuarios.Obter(ctx, id)
+		if err != nil {
+			falha(w, r, err)
+			return
+		}
+		if !achou || us.Versao != s.sessoes.GetInt(ctx, chaveVersao) {
+			if err := s.sessoes.Destroy(ctx); err != nil {
+				falha(w, r, err)
+				return
+			}
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if us.Papel != auth.Admin && a != logados {
+			render(w, r, http.StatusForbidden, paginaSemAcesso())
+			return
+		}
+		prox.ServeHTTP(w, r.WithContext(context.WithValue(ctx, chaveDoContexto{}, us)))
 	})
+}
+
+// inicio é a primeira página de cada papel.
+func inicio(p auth.Papel) string {
+	if p == auth.Admin {
+		return "/eventos"
+	}
+	return "/portaria"
 }
 
 func render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
@@ -243,7 +299,7 @@ func (s *Servidor) entrar(w http.ResponseWriter, r *http.Request) {
 		render(w, r, http.StatusTooManyRequests, paginaLogin(email, "Muitas tentativas. Tente mais tarde."))
 		return
 	}
-	id, err := s.usuarios.Autenticar(r.Context(), email, r.PostFormValue("senha"))
+	us, err := s.usuarios.Autenticar(r.Context(), email, r.PostFormValue("senha"))
 	if errors.Is(err, auth.ErrCredenciais) {
 		render(w, r, http.StatusUnauthorized, paginaLogin(email, "E-mail ou senha inválidos."))
 		return
@@ -258,8 +314,9 @@ func (s *Servidor) entrar(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	s.sessoes.Put(r.Context(), chaveUsuario, id)
-	http.Redirect(w, r, "/eventos", http.StatusSeeOther)
+	s.sessoes.Put(r.Context(), chaveUsuario, us.ID)
+	s.sessoes.Put(r.Context(), chaveVersao, us.Versao)
+	http.Redirect(w, r, inicio(us.Papel), http.StatusSeeOther)
 }
 
 func (s *Servidor) sair(w http.ResponseWriter, r *http.Request) {

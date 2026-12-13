@@ -1,7 +1,10 @@
-// Comando server sobe o painel, cria um usuário ou autoriza o Gmail.
+// Comando server sobe o painel, cuida dos usuários ou autoriza o Gmail.
 //
 //	server                                       sobe o servidor
-//	server criar-usuario -email X -nome Y        pede a senha no terminal
+//	server criar-usuario -email X -nome Y -papel admin|portaria
+//	                                             pede a senha no terminal
+//	server trocar-senha -email X                 pede a senha nova
+//	server desativar-usuario -email X [-reativar]
 //	server autorizar-gmail [-porta 8085]         gera o GMAIL_REFRESH_TOKEN
 package main
 
@@ -62,10 +65,16 @@ func executar(args []string) error {
 	defer pool.Close()
 
 	if len(args) > 0 {
-		if args[0] != "criar-usuario" {
-			return fmt.Errorf("comando desconhecido: %s", args[0])
+		usuarios := auth.Novo(pool)
+		switch args[0] {
+		case "criar-usuario":
+			return criarUsuario(ctx, usuarios, args[1:])
+		case "trocar-senha":
+			return trocarSenha(ctx, usuarios, args[1:])
+		case "desativar-usuario":
+			return desativarUsuario(ctx, usuarios, args[1:])
 		}
-		return criarUsuario(ctx, auth.Novo(pool), args[1:])
+		return fmt.Errorf("comando desconhecido: %s", args[0])
 	}
 
 	opcoes := web.Opcoes{CookieSecure: cfg.CookieSecure, MostrarLinks: cfg.MostrarLinks,
@@ -193,6 +202,27 @@ func criarUsuario(ctx context.Context, usuarios *auth.Usuarios, args []string) e
 	fs := flag.NewFlagSet("criar-usuario", flag.ContinueOnError)
 	email := fs.String("email", "", "e-mail de login")
 	nome := fs.String("nome", "", "nome do usuário")
+	papel := fs.String("papel", "", "admin (painel inteiro) ou portaria (só o check-in)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if p := auth.Papel(*papel); p != auth.Admin && p != auth.Portaria {
+		return fmt.Errorf("-papel: %w", auth.ErrPapel) // antes de pedir a senha
+	}
+	senha, err := lerSenha()
+	if err != nil {
+		return err
+	}
+	if err := usuarios.Criar(ctx, *email, *nome, senha, auth.Papel(*papel)); err != nil {
+		return err
+	}
+	fmt.Println("Usuário criado.")
+	return nil
+}
+
+func trocarSenha(ctx context.Context, usuarios *auth.Usuarios, args []string) error {
+	fs := flag.NewFlagSet("trocar-senha", flag.ContinueOnError)
+	email := fs.String("email", "", "e-mail de login")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -200,10 +230,31 @@ func criarUsuario(ctx context.Context, usuarios *auth.Usuarios, args []string) e
 	if err != nil {
 		return err
 	}
-	if err := usuarios.Criar(ctx, *email, *nome, senha); err != nil {
+	if err := usuarios.TrocarSenha(ctx, *email, senha); err != nil {
 		return err
 	}
-	fmt.Println("Usuário criado.")
+	fmt.Println("Senha trocada. As sessões abertas foram encerradas.")
+	return nil
+}
+
+func desativarUsuario(ctx context.Context, usuarios *auth.Usuarios, args []string) error {
+	fs := flag.NewFlagSet("desativar-usuario", flag.ContinueOnError)
+	email := fs.String("email", "", "e-mail de login")
+	reativar := fs.Bool("reativar", false, "devolve o acesso, com a senha de antes")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *reativar {
+		if err := usuarios.Reativar(ctx, *email); err != nil {
+			return err
+		}
+		fmt.Println("Usuário reativado.")
+		return nil
+	}
+	if err := usuarios.Desativar(ctx, *email); err != nil {
+		return err
+	}
+	fmt.Println("Usuário desativado. As sessões abertas foram encerradas.")
 	return nil
 }
 
