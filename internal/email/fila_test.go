@@ -450,3 +450,35 @@ func TestDesisteDepoisDeMuitasFalhas(t *testing.T) {
 		t.Fatalf("falhou = %d, alertas = %v", a.emails("falhou"), a.alertas())
 	}
 }
+
+// Trocar o GMAIL_REFRESH_TOKEN exige reiniciar a aplicação: na subida, a
+// pausa por autorização acaba, sem esperar a hora. A de cota continua.
+func TestReiniciarRetomaAposFalhaDeAutorizacao(t *testing.T) {
+	a := montar(t)
+	a.aprovar(a.venda("Ana", "ana@exemplo.com"))
+	a.caixa.Falhar(email.ErrAutorizacao)
+	a.processar()
+	if a.emails("pendente") != 1 {
+		t.Fatal("o e-mail saiu da fila")
+	}
+	a.agora = a.agora.Add(time.Minute)
+	if err := a.fila.RetomarAutorizacao(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.processar()
+	if len(a.caixa.Enviadas()) != 1 || len(a.alertas()) != 1 {
+		t.Fatalf("enviadas = %d, alertas = %v", len(a.caixa.Enviadas()), a.alertas())
+	}
+
+	// Cota: reiniciar não muda nada.
+	a.aprovar(a.venda("Bia", "bia@exemplo.com"))
+	a.caixa.Falhar(email.ErroDeCota{Ate: a.agora.Add(time.Hour)})
+	a.processar()
+	if err := a.fila.RetomarAutorizacao(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.processar()
+	if len(a.caixa.Enviadas()) != 1 || a.emails("pendente") != 1 {
+		t.Fatalf("enviadas = %d, pendentes = %d", len(a.caixa.Enviadas()), a.emails("pendente"))
+	}
+}

@@ -110,7 +110,7 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - O e-mail é enfileirado na mesma transação que gera o link. Link novo (reenvio) cancela o e-mail anterior ainda na fila; venda expirada tira os seus da fila.
 - O e-mail guarda o token só até o envio (ou até falhar ou ser cancelado), para o reenvio levar o mesmo link (ADR 0010).
 - Limite do Gmail (cerca de 500/dia) ou 429: pausa a fila até a hora indicada (sem hora, 1 hora), mantém o e-mail na fila e alerta.
-- Falha de autorização: pausa a fila, alerta e tenta de novo sozinha a cada hora. O alerta não se repete enquanto o motivo for o mesmo; um envio certo encerra a pausa.
+- Falha de autorização: pausa a fila, alerta e tenta de novo sozinha a cada hora. O alerta não se repete enquanto o motivo for o mesmo; um envio certo encerra a pausa. Reiniciar a aplicação (necessário para trocar o token) também encerra a pausa por autorização; a de cota continua.
 - Endereço recusado pelo Gmail: o e-mail falha e alerta na venda. Falha temporária: tenta de novo em 1, 2, 4… minutos (até 1 hora); na 10ª falha seguida, desiste e alerta.
 - Resultado desconhecido é reenviado com o mesmo link e o mesmo QR (ADR 0005). Envio interrompido (processo caiu) volta para a fila depois de 5 minutos.
 - As 24h do link do formulário contam do envio efetivo.
@@ -145,7 +145,8 @@ usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos,
 - [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? O aviso do Checkout pago traz um id que `GET /orders` aceita (ADR 0013)? Formato do aviso de `CHARGEBACK` (não documentado): no estorno, o sandbox mandou também um aviso no formato antigo (`notificationCode=...&notificationType=transaction`), que é guardado e ignorado; o chargeback talvez chegue só nesse formato. Em produção, o aviso vem assinado?
 - [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank: no sandbox, os juros são do comprador (3x de R$ 60,00 = R$ 64,24). O PagBank informa esses juros à parte (`amount.fees.buyer.interest.total`), e o sistema os desconta antes de comparar o valor pago com o cobrado.
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
-- [ ] Gmail dedicado; Gmail API (escopo gmail.send; modo "Teste" expira o acesso em 7 dias: publicar em "Em produção")
+- [x] Gmail API testada com conta real (13/12): formulário e link de pagamento entregues; token inválido pausa a fila e alerta; reiniciar com o token novo retoma o envio.
+- [ ] Gmail dedicado em produção: o Google exige página inicial e política de privacidade num domínio próprio para publicar "Em produção" (em "Teste" o token expira em 7 dias). Política de privacidade é do cliente (dados: nome, CPF, e-mail, telefone).
 - [ ] Cliente: confirmar o e-mail de cancelamento para o comprador
 - [ ] Jurídico: política de reembolso e contrato com multa por inadimplência recorrente (CDC arts. 49, 52 e 53)
 - [ ] Domínio com HTTPS

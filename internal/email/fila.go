@@ -44,7 +44,11 @@ func NovaFila(pool *pgxpool.Pool, enviador Enviador, base string, agora func() t
 }
 
 // Agendar processa a fila ao iniciar e a cada intervalo, até o contexto acabar.
+// Ao iniciar, encerra a pausa por falha de autorização (RetomarAutorizacao).
 func (f *Fila) Agendar(ctx context.Context, intervalo time.Duration) {
+	if err := f.RetomarAutorizacao(ctx); err != nil && ctx.Err() == nil {
+		slog.Error("fila de e-mail", "erro", err)
+	}
 	relogio := time.NewTicker(intervalo)
 	defer relogio.Stop()
 	for {
@@ -57,6 +61,15 @@ func (f *Fila) Agendar(ctx context.Context, intervalo time.Duration) {
 		case <-relogio.C:
 		}
 	}
+}
+
+// RetomarAutorizacao encerra a pausa por falha de autorização. Trocar o
+// GMAIL_REFRESH_TOKEN exige reiniciar a aplicação, e não faz sentido esperar
+// o resto da hora. O motivo fica: se o token ainda for ruim, a pausa volta sem
+// repetir o alerta. A pausa por cota não muda, porque reiniciar não a resolve.
+func (f *Fila) RetomarAutorizacao(ctx context.Context) error {
+	_, err := f.pool.Exec(ctx, "UPDATE fila_de_email SET pausada_ate = NULL WHERE motivo = $1", motivoAutorizacao)
+	return err
 }
 
 // pego é um e-mail retirado da fila para envio.
@@ -251,7 +264,7 @@ func (f *Fila) falhou(ctx context.Context, e pego, errEnvio error, alerta string
 type Situacao struct {
 	NaFila     int
 	PausadaAte *time.Time
-	Motivo     string // cota ou autorizacao; vazio sem pausa
+	Motivo     string // da última pausa (cota ou autorizacao); vazio depois de um envio certo
 }
 
 // Pausada diz se a fila está parada agora.
