@@ -23,7 +23,7 @@ th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e5e7eb; }
 .login { margin: 10vh auto; max-width: 380px; width: 100%; }
 @media (max-width: 640px) {
   .painel { flex-direction: column; }
-  .menu { width: 100%; flex-direction: row; align-items: center; padding: 12px 16px; }
+  .menu { width: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 16px; }
   .menu form { margin: 0 0 0 auto; }
 }
 h2 { font-size: 1.15rem; }
@@ -75,3 +75,24 @@ main:has(.filtros) { max-width: 1200px; }
 .resposta.registrada { background: #15803d; border-color: #14532d; color: #fff; }
 .resposta.amarelo { background: #fef3c7; border-color: #b45309; }
 .resposta.vermelho { background: #fee2e2; border-color: #b91c1c; }
+/* Visão geral, resumo do evento e detalhe da venda. */
+main:has(.larga) { max-width: 1100px; }
+h3 { font-size: 1rem; margin: 16px 0 8px; }
+.cartao > h2:first-child, .cartao > h3:first-child { margin-top: 0; }
+.numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; margin-bottom: 8px; }
+.numero { display: flex; flex-direction: column; margin: 0; color: inherit; text-decoration: none; }
+.numero strong { font-size: 2rem; line-height: 1.2; }
+.lista { list-style: none; margin: 0; padding: 0; }
+.lista li { padding: 8px 0; border-bottom: 1px solid #e5e7eb; }
+.lista li:last-child { border-bottom: 0; }
+.barra { display: block; width: 100%; height: 20px; border-radius: 4px; }
+.legenda { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 12px 0; padding: 0; }
+.legenda li { display: flex; align-items: center; gap: 6px; }
+.amostra { width: 12px; height: 12px; flex: none; }
+/* Ordem e cores validadas para daltonismo; a legenda sempre traz os números. */
+.f-pago { fill: #0a5fe0; }
+.f-parcelando { fill: #1baf7a; }
+.f-inadimplente { fill: #eda100; }
+.f-aguardando { fill: #4a3aa7; }
+.f-pendente { fill: #e87ba4; }
+.f-livre { fill: #d5dae3; }

@@ -481,6 +481,9 @@ func TestCartaoParceladoComJurosDoComprador(t *testing.T) {
 	if a.status(id) != "paga" || a.pagamentos() != "10424:true:" {
 		t.Fatalf("status = %s, pagamentos = %s, alertas = %s", a.status(id), a.pagamentos(), a.alertas())
 	}
+	if got := a.texto("SELECT juros_centavos::text FROM pagamentos"); got != "424" {
+		t.Fatalf("juros = %s", got)
+	}
 }
 
 // O PagBank também manda avisos no formato antigo (notificationCode), sem o

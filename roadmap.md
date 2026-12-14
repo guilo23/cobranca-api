@@ -133,12 +133,16 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 
 ## Telas
 Painel: login, visão geral, eventos (lista, novo com pacote e extra, detalhe com resumo de ocupação, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
-- Detalhe do evento: dados do evento só para leitura, status (publicar ou voltar para rascunho) e botões "Novo link de compra" (só publicado), "Histórico de links" e "Editar evento", cada um numa página própria. A área abaixo fica para o resumo e os gráficos do evento (Fase 9), desenhados no servidor, sem script.
+- Detalhe do evento: dados do evento só para leitura, status (publicar ou voltar para rascunho) e botões "Novo link de compra" (só publicado), "Histórico de links" e "Editar evento", cada um numa página própria. Abaixo, o resumo do evento, com os gráficos desenhados no servidor, sem script.
 - Novo link de compra: gerar com apelido e, opcionalmente, "permitir dias 1 a 4"; o link gerado aparece na mesma página, pronto para copiar.
 - Histórico de links: links de compra e de extras com situação (aberto, usado com a venda, expirado, revogado) e a última recusa; copiar e revogar os abertos.
 - Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, tipo (pacote ou extras), ingressos, total, método, status, pago e em aberto; botão "Link de extras" ao lado do comprador com pacote ativo e 1º pagamento feito; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
-- Detalhe da venda: comprador, titulares, parcelas (vencimento, valor, situação), pagamentos, alertas e as ações da venda num só lugar.
-- Resumo do evento: capacidade, ingressos por status (pendentes, aguardando, parcelando, pagos), vagas livres, valor recebido e a receber.
+- Visão geral: página inicial do admin, com o que espera uma ação (aprovações, vendas sem titulares, sem o 1º pagamento, inadimplentes e com entrada bloqueada), os próximos eventos com ocupação e valores, e os últimos alertas.
+- Detalhe da venda: comprador, titulares e ingressos, check-ins desfeitos com o motivo, parcelas (vencimento, valor, situação), pagamentos (com os juros do cartão à parte), vendas de extras do pacote, e-mails, alertas e as ações da venda num só lugar. Mostra só as ações que valem no status atual; a ação feita ali volta para ali.
+- Resumo do evento: capacidade, ingressos por status (pendentes, aguardando, parcelando, inadimplentes, pagos), vagas livres, valor recebido e a receber.
+  - Recebido: sem os juros do cartão, que ficam com o PagBank, e sem o devolvido; inclui o que ficou de vendas canceladas.
+  - A receber: parcelas abertas das vendas aprovadas e ativas, sem multa e juros. O total das pendentes de aprovação aparece à parte.
+- Inadimplentes: vendas com parcela em atraso, calculado na hora, da mais atrasada para a menos: parcela mais antiga, dias de atraso, valor devido hoje com multa e juros, e a data do cancelamento automático.
 Comprador: formulário de compra, formulário de extras, formulário dos titulares, página do link de pagamento. Portaria: leitor de QR, busca por CPF.
 Visual: menu lateral escuro, azul de destaque (#0a5fe0), fundo claro, cartões brancos.
 
@@ -171,7 +175,8 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 6b. Pacotes e ingressos extras (ADR 0012). Sem vendas reais: o banco é resetado e a migration nova recusa rodar com vendas. O evento troca o preço por preço do pacote, ingressos no pacote e preço do extra; a venda ganha tipo, cópia dos preços, extras e a venda do pacote. Telas: evento, formulário de compra, link e formulário de extras, coluna e botão na lista de vendas. Testes: total (tabela: só pacote, pacote + N extras, só extras, Pix parcelado no mínimo por parcela); envios simultâneos do mesmo CPF compram um pacote só; segundo pacote recusado; pacote cancelado, rejeitado ou expirado libera o CPF; link de extras recusado sem pacote ativo; limite somando os extras de todas as vendas, com o restante correto e o limite exato aceito; extras simultâneos não estouram limite nem capacidade; brindes contam na capacidade; mudar preços do evento não altera vendas; cancelar o pacote cancela os extras; 1º titular é o comprador.
 - [x] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [x] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
-- [ ] 9. Visão geral, detalhe da venda, resumo do evento, inadimplentes e reembolsos. Validação manual no sandbox e em celular real.
+- [x] 9a. Consultas: visão geral, detalhe da venda, resumo do evento e inadimplentes. Testes: ocupação e valores por status; juros do cartão e devolução fora do recebido; valor devido e data do cancelamento; atraso aparece sem esperar o agendador; cada status mostra só as ações que valem.
+- [ ] 9b. Ações: registrar reembolso, corrigir o e-mail do comprador, quitar perdoando a diferença (ADR 0002), novo link de qualquer parcela aberta e marcar alerta como resolvido. Validação manual no sandbox e em celular real.
 
 ## Lançamento
 

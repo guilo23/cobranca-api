@@ -1,0 +1,241 @@
+package web
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/visao"
+)
+
+// fatia é um pedaço da barra, com a classe que dá a cor (estilo.css).
+type fatia struct {
+	Nome, Classe, Texto string
+	Valor               int64
+	// Posição na barra, calculada por repartir.
+	X, Largura float64
+}
+
+const (
+	larguraDaBarra = 600.0
+	folgaDaBarra   = 2.0 // entre fatias vizinhas
+	minimoDaFatia  = 4.0 // para uma fatia pequena não sumir
+)
+
+// repartir calcula a posição das fatias maiores que zero, proporcional ao
+// valor, com o mínimo visível. A legenda mostra todas, até as zeradas.
+func repartir(fatias []fatia) []fatia {
+	var soma int64
+	var visiveis []fatia
+	for _, f := range fatias {
+		if f.Valor > 0 {
+			soma += f.Valor
+			visiveis = append(visiveis, f)
+		}
+	}
+	if soma == 0 {
+		return nil
+	}
+	util := larguraDaBarra - folgaDaBarra*float64(len(visiveis)-1)
+	var total float64
+	for i, f := range visiveis {
+		visiveis[i].Largura = max(util*float64(f.Valor)/float64(soma), minimoDaFatia)
+		total += visiveis[i].Largura
+	}
+	x := 0.0
+	for i := range visiveis {
+		visiveis[i].Largura *= util / total
+		visiveis[i].X = x
+		x += visiveis[i].Largura + folgaDaBarra
+	}
+	return visiveis
+}
+
+func px(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) }
+
+func ocupacao(r visao.Resumo) []fatia {
+	f := func(nome, classe string, n int) fatia {
+		return fatia{Nome: nome, Classe: classe, Texto: strconv.Itoa(n), Valor: int64(n)}
+	}
+	return []fatia{f("Pagos", "f-pago", r.Pagos), f("Parcelando", "f-parcelando", r.Parcelando),
+		f("Inadimplentes", "f-inadimplente", r.Inadimplentes), f("Aguardando titulares ou pagamento", "f-aguardando", r.Aguardando),
+		f("Pendentes de aprovação", "f-pendente", r.Pendentes), f("Vagas livres", "f-livre", r.Livres())}
+}
+
+func valores(r visao.Resumo) []fatia {
+	f := func(nome, classe string, c int64) fatia {
+		return fatia{Nome: nome, Classe: classe, Texto: dinheiro.Reais(c), Valor: c}
+	}
+	return []fatia{f("Recebido", "f-pago", r.RecebidoCentavos), f("A receber", "f-livre", r.AReceberCentavos)}
+}
+
+func ocupacaoTexto(r visao.Resumo) string {
+	if r.Capacidade == 0 {
+		return ingressosTexto(r.Ocupados())
+	}
+	return strconv.Itoa(r.Ocupados()) + " de " + strconv.Itoa(r.Capacidade) + " vagas ocupadas"
+}
+
+// barra desenha as fatias em SVG, sem script nem estilo inline.
+templ barra(rotulo string, fatias []fatia) {
+	<svg class="barra" viewBox="0 0 600 20" preserveAspectRatio="none" role="img" aria-label={ rotulo }>
+		for _, f := range repartir(fatias) {
+			<rect class={ f.Classe } x={ px(f.X) } y="0" width={ px(f.Largura) } height="20">
+				<title>{ f.Nome }: { f.Texto }</title>
+			</rect>
+		}
+	</svg>
+}
+
+// legenda traz os números, para a leitura não depender da cor.
+templ legenda(fatias []fatia) {
+	<ul class="legenda">
+		for _, f := range fatias {
+			<li>
+				<svg class="amostra" viewBox="0 0 12 12" aria-hidden="true"><rect class={ f.Classe } width="12" height="12" rx="3"></rect></svg>
+				{ f.Nome }
+				<strong>{ f.Texto }</strong>
+			</li>
+		}
+	</ul>
+}
+
+templ resumoDoEvento(r visao.Resumo) {
+	<section class="cartao">
+		<h2>Ocupação</h2>
+		<p>{ ocupacaoTexto(r) }</p>
+		@barra("Ingressos por status", ocupacao(r))
+		@legenda(ocupacao(r))
+	</section>
+	<section class="cartao">
+		<h2>Valores</h2>
+		@barra("Recebido e a receber", valores(r))
+		@legenda(valores(r))
+		if r.PendenteCentavos > 0 {
+			<p>Em vendas ainda sem aprovação: { dinheiro.Reais(r.PendenteCentavos) }.</p>
+		}
+		<p>
+			<small>
+				Recebido: sem os juros do cartão, que ficam com o PagBank, e sem o que foi devolvido; inclui o que ficou de vendas
+				canceladas. A receber: parcelas abertas de vendas aprovadas, sem multa e juros de atraso.
+			</small>
+		</p>
+	</section>
+}
+
+templ pendencia(n int, nome, link string) {
+	<a class="cartao numero" href={ templ.SafeURL(link) }>
+		<strong>{ strconv.Itoa(n) }</strong>
+		<span>{ nome }</span>
+	</a>
+}
+
+templ paginaGeral(t telaGeral) {
+	@painel("Visão geral") {
+		if t.Fila.Pausada(t.Agora) {
+			<p class="erro alerta" role="alert">
+				O envio de e-mails está pausado até { quando(*t.Fila.PausadaAte) }. <a href="/alertas">Ver o motivo</a>
+			</p>
+		}
+		<div class="numeros">
+			@pendencia(t.Pendencias.Aprovacoes, "esperando aprovação", "/aprovacoes")
+			@pendencia(t.Pendencias.AguardandoTitulares, "sem titulares", "/cobrancas")
+			@pendencia(t.Pendencias.AguardandoPagamento, "sem o 1º pagamento", "/cobrancas")
+			@pendencia(t.Pendencias.Inadimplentes, "inadimplentes", "/inadimplentes")
+			@pendencia(t.Pendencias.Bloqueadas, "com entrada bloqueada", "/cobrancas")
+		</div>
+		<h2>Próximos eventos</h2>
+		if len(t.Eventos) == 0 {
+			<div class="cartao"><p>Nenhum evento publicado por vir. <a href="/eventos">Ver os eventos</a></p></div>
+		}
+		for _, e := range t.Eventos {
+			<section class="cartao">
+				<h3><a href={ templ.SafeURL(caminho(e.EventoID, "")) }>{ e.Nome }</a></h3>
+				<p>
+					if e.Data != nil {
+						{ quando(*e.Data) } ·
+					}
+					{ e.Local }
+				</p>
+				@barra("Ingressos por status de "+e.Nome, ocupacao(e))
+				<p>
+					{ ocupacaoTexto(e) } · recebido { dinheiro.Reais(e.RecebidoCentavos) } · a receber { dinheiro.Reais(e.AReceberCentavos) }
+				</p>
+			</section>
+		}
+		<h2>Últimos alertas</h2>
+		<div class="cartao">
+			if len(t.Alertas) == 0 {
+				<p>Nenhum alerta.</p>
+			} else {
+				<ul class="lista">
+					for _, a := range t.Alertas {
+						<li>
+							<small>{ quando(a.CriadoEm) }</small>
+							if a.VendaID != nil {
+								<a href={ templ.SafeURL(rotaVenda(*a.VendaID, "")) }>Venda #{ idTexto(*a.VendaID) } · { a.Comprador }</a>
+							}
+							<br/>
+							{ a.Mensagem }
+						</li>
+					}
+				</ul>
+				<p><a href="/alertas">Ver todos</a></p>
+			}
+		</div>
+	}
+}
+
+// dia mostra uma data civil (encargos.Data), sem converter o fuso.
+func dia(t time.Time) string { return t.Format("02/01/2006") }
+
+func diasTexto(n int) string {
+	if n == 1 {
+		return "1 dia"
+	}
+	return strconv.Itoa(n) + " dias"
+}
+
+templ paginaInadimplentes(lista []visao.Inadimplente) {
+	@painel("Inadimplentes") {
+		<div class="cartao larga">
+			if len(lista) == 0 {
+				<p>Nenhuma venda com parcela em atraso.</p>
+			} else {
+				<table>
+					<thead>
+						<tr><th>Venda</th><th>Comprador</th><th>Evento</th><th>Parcela mais antiga</th><th>Atraso</th><th>Deve hoje</th><th>Cancela em</th></tr>
+					</thead>
+					<tbody>
+						for _, i := range lista {
+							<tr>
+								<td><a href={ templ.SafeURL(rotaVenda(i.VendaID, "")) }>#{ idTexto(i.VendaID) }</a></td>
+								<td>
+									{ i.Comprador }
+									<br/>
+									<small>{ i.Email } · { i.Telefone }</small>
+								</td>
+								<td><a href={ templ.SafeURL(caminho(i.EventoID, "")) }>{ i.Evento }</a></td>
+								<td>
+									{ strconv.Itoa(i.Numero) }ª, venceu em { dia(i.Vencimento) }
+									if i.Parcelas > 1 {
+										<br/>
+										<small>{ strconv.Itoa(i.Parcelas) } parcelas em atraso</small>
+									}
+								</td>
+								<td>{ diasTexto(i.Dias) }</td>
+								<td>
+									{ dinheiro.Reais(i.DevidoCentavos) }
+									<br/>
+									<small>{ dinheiro.Reais(i.EncargosCentavos()) } de multa e juros</small>
+								</td>
+								<td>{ dia(i.CancelaEm) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+				<p><small>Se a parcela mais antiga continuar aberta, a venda é cancelada sozinha na data da última coluna, e as vagas são liberadas.</small></p>
+			}
+		</div>
+	}
+}

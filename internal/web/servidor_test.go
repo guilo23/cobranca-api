@@ -75,7 +75,7 @@ func (a ambiente) pedir(t *testing.T, metodo, rota string, dados url.Values, cab
 func (a ambiente) entrar(t *testing.T) {
 	t.Helper()
 	resp, _ := a.pedir(t, "POST", "/login", url.Values{"email": {"admin@exemplo.com"}, "senha": {"senha-correta"}})
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/eventos" {
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Fatalf("login: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }

@@ -208,8 +208,8 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 	}
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO pagamentos (parcela_id, pedido_id, transacao_id, valor_centavos,
-		pago_em, quitou, motivo) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		tt.parcelaID, tt.id, t.ID, valor, pagoEm, motivo == "", motivo).Scan(&id); err != nil {
+		pago_em, quitou, motivo, juros_centavos) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+		tt.parcelaID, tt.id, t.ID, valor, pagoEm, motivo == "", motivo, t.JurosComprador).Scan(&id); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(ctx, "UPDATE pedidos_pagbank SET encerrado_em = coalesce(encerrado_em, $2) WHERE id = $1",

@@ -31,6 +31,13 @@ func ingressos(n int) string {
 	return strconv.Itoa(n) + " ingressos"
 }
 
+func extrasTexto(n int) string {
+	if n == 1 {
+		return "1 extra"
+	}
+	return strconv.Itoa(n) + " extras"
+}
+
 templ mostrarRecados(rc recados) {
 	if rc.Aviso != "" {
 		<p class="aviso" role="status">{ rc.Aviso }</p>
@@ -47,14 +54,14 @@ templ mostrarRecados(rc recados) {
 
 templ resumoDaVenda(v aprovacao.Resumo) {
 	<p>
-		<strong>{ v.Comprador }</strong> · CPF { v.CPF } · { v.Email } · { v.Telefone }
+		<strong>{ v.Comprador }</strong> · CPF { cpfBR(v.CPF) } · { v.Email } · { v.Telefone }
 	</p>
 	<p>
-		Venda #{ idTexto(v.ID) } · <a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a> ·
+		<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Venda #{ idTexto(v.ID) }</a> · <a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a> ·
 		if v.Tipo == venda.TipoExtras {
-			só extras, do pacote #{ idTexto(*v.VendaPacoteID) } ·
+			só extras, do pacote <a href={ templ.SafeURL(rotaVenda(*v.VendaPacoteID, "")) }>#{ idTexto(*v.VendaPacoteID) }</a> ·
 		} else if v.Extras > 0 {
-			pacote + { strconv.Itoa(v.Extras) } extras ·
+			pacote + { extrasTexto(v.Extras) } ·
 		} else {
 			pacote ·
 		}
@@ -151,7 +158,7 @@ templ paginaExpirar(v aprovacao.Resumo) {
 				<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/expirar")) }>
 					<button class="perigo" type="submit">Confirmar expiração</button>
 				</form>
-				<a href="/cobrancas">Voltar</a>
+				<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Voltar</a>
 			</div>
 		</section>
 	}
@@ -176,7 +183,7 @@ templ paginaCancelar(v aprovacao.Resumo) {
 				</label>
 				<div class="acoes">
 					<button class="perigo" type="submit">Confirmar cancelamento</button>
-					<a href="/vendas">Voltar</a>
+					<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Voltar</a>
 				</div>
 			</form>
 		</section>

@@ -208,9 +208,11 @@ func (s *Servico) Listar(ctx context.Context, st venda.Status) ([]Resumo, error)
 	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Resumo])
 }
 
-// ListarBloqueadas devolve as vendas com a entrada bloqueada.
+// ListarBloqueadas devolve as vendas ativas com a entrada bloqueada. Na
+// encerrada não há o que decidir: os ingressos já não valem.
 func (s *Servico) ListarBloqueadas(ctx context.Context) ([]Resumo, error) {
-	linhas, err := s.pool.Query(ctx, consultaResumo+`v.entrada_bloqueada_em IS NOT NULL ORDER BY v.entrada_bloqueada_em`)
+	linhas, err := s.pool.Query(ctx, consultaResumo+`v.entrada_bloqueada_em IS NOT NULL
+		AND v.status NOT IN ('rejeitada', 'expirada', 'cancelada') ORDER BY v.entrada_bloqueada_em`)
 	if err != nil {
 		return nil, fmt.Errorf("listar bloqueadas: %w", err)
 	}

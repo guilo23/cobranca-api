@@ -27,6 +27,10 @@ const (
 	maxMotivo       = 500
 )
 
+// CancelaEm é o dia em que a venda é cancelada sozinha se a parcela em atraso
+// mais antiga, com este vencimento, continuar aberta: o 91º dia de atraso.
+func CancelaEm(vencimento time.Time) time.Time { return vencimento.AddDate(0, 0, diasAteCancelar+1) }
+
 // Vencimentos devolve as datas (civis, meia-noite UTC) das parcelas 2 a n.
 // A 2ª vence no dia escolhido do mês seguinte ao do 1º pagamento (ADR 0006),
 // ou um mês depois, se ficaria a menos de 15 dias dele (ADR 0011); as demais

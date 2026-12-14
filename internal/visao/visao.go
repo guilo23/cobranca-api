@@ -1,5 +1,6 @@
-// Package visao reúne as consultas só de leitura das telas de visão geral:
-// a lista de vendas (que substitui a planilha) e os alertas.
+// Package visao reúne as consultas só de leitura do painel: a lista de vendas
+// (que substitui a planilha), o detalhe da venda, o resumo dos eventos, os
+// inadimplentes e os alertas.
 package visao
 
 import (
@@ -49,7 +50,7 @@ type Venda struct {
 	Metodo          string
 	Parcelas        *int
 	Status          venda.Status
-	// Recebido no PagBank, já descontadas as devoluções.
+	// Recebido no PagBank, sem os juros do cartão e descontadas as devoluções.
 	PagoCentavos int64
 	// Parcelas ainda não quitadas de venda ativa, pelo valor nominal.
 	EmAbertoCentavos int64
@@ -72,6 +73,11 @@ func (v Venda) Forma() string {
 	}
 	return "Pix à vista"
 }
+
+// recebido é o que ficou de um pagamento pg: sem os juros do cartão, que são do
+// PagBank, e sem o que foi devolvido. A devolução total inclui os juros, daí o
+// mínimo de zero.
+const recebido = "greatest(pg.valor_centavos - pg.juros_centavos - pg.devolvido_centavos, 0)"
 
 type Servico struct {
 	pool *pgxpool.Pool
@@ -116,7 +122,7 @@ func (s *Servico) Vendas(ctx context.Context, f Filtro) ([]Venda, error) {
 	linhas, err := s.pool.Query(ctx, `SELECT v.id, v.evento_id, e.nome, v.nome, c.cpf, v.email, v.telefone,
 		v.quantidade, v.tipo, v.venda_pacote_id, v.quantidade_extras,
 		v.valor_total_centavos, v.metodo, v.parcelas, v.status,
-		coalesce((SELECT sum(pg.valor_centavos - pg.devolvido_centavos) FROM pagamentos pg
+		coalesce((SELECT sum(`+recebido+`) FROM pagamentos pg
 			JOIN parcelas p ON p.id = pg.parcela_id JOIN cobrancas cb ON cb.id = p.cobranca_id
 			WHERE cb.venda_id = v.id), 0),
 		CASE WHEN v.status IN ('rejeitada', 'expirada', 'cancelada') THEN 0
@@ -144,14 +150,24 @@ type Alerta struct {
 	CriadoEm  time.Time
 }
 
+const consultaAlertas = `SELECT a.id, a.venda_id, v.evento_id, coalesce(e.nome, ''),
+	coalesce(v.nome, ''), a.mensagem, a.criado_em
+	FROM alertas a LEFT JOIN vendas v ON v.id = a.venda_id LEFT JOIN eventos e ON e.id = v.evento_id `
+
 // Alertas devolve os alertas mais recentes primeiro.
 func (s *Servico) Alertas(ctx context.Context, limite int) ([]Alerta, error) {
-	linhas, err := s.pool.Query(ctx, `SELECT a.id, a.venda_id, v.evento_id, coalesce(e.nome, ''),
-		coalesce(v.nome, ''), a.mensagem, a.criado_em
-		FROM alertas a LEFT JOIN vendas v ON v.id = a.venda_id LEFT JOIN eventos e ON e.id = v.evento_id
-		ORDER BY a.id DESC LIMIT $1`, limite)
+	return listar[Alerta](ctx, s, "listar alertas", consultaAlertas+"ORDER BY a.id DESC LIMIT $1", limite)
+}
+
+// listar roda a consulta e lê cada linha num T, na ordem dos campos.
+func listar[T any](ctx context.Context, s *Servico, oque, sql string, args ...any) ([]T, error) {
+	linhas, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
-		return nil, fmt.Errorf("listar alertas: %w", err)
+		return nil, fmt.Errorf("%s: %w", oque, err)
 	}
-	return pgx.CollectRows(linhas, pgx.RowToStructByPos[Alerta])
+	r, err := pgx.CollectRows(linhas, pgx.RowToStructByPos[T])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", oque, err)
+	}
+	return r, nil
 }

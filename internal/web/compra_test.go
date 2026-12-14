@@ -347,7 +347,7 @@ func TestLinkDeExtrasPeloPainel(t *testing.T) {
 	if _, corpo = a.pedir(t, "GET", "/vendas", nil); !strings.Contains(corpo, "do pacote #"+strconv.FormatInt(venda, 10)) {
 		t.Fatal("venda de extras sem o pacote na lista")
 	}
-	if _, corpo = a.pedir(t, "GET", "/aprovacoes", nil); !strings.Contains(corpo, "só extras, do pacote #") {
+	if _, corpo = a.pedir(t, "GET", "/aprovacoes", nil); !strings.Contains(corpo, "só extras, do pacote <a href=\"/vendas/") {
 		t.Fatal("venda de extras fora das aprovações")
 	}
 }

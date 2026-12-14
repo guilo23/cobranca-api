@@ -99,7 +99,7 @@ func (s *Servidor) gerarLinkDeExtras(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, compra.ErrNaoEncontrado):
 		http.NotFound(w, r)
 	case err != nil:
-		s.voltar(w, r, "/vendas", err, "")
+		s.voltar(w, r, destino(r, id, "/vendas"), err, "")
 	default:
 		s.voltar(w, r, rotaLinks(l.EventoID), nil, "Link de extras gerado. Copie e envie ao comprador.")
 	}

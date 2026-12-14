@@ -135,10 +135,7 @@ func (s *Servidor) rotas() []rota {
 		// Do PagBank; exige assinatura válida.
 		{"POST /api/pagbank", todos, s.webhookPagBank},
 		{"POST /logout", logados, s.sair},
-		{"GET /{$}", logados, func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, inicio(usuarioDe(r).Papel), http.StatusSeeOther)
-		}},
-		// Da portaria: só o que ela precisa para liberar ou barrar.
+		{"GET /{$}", logados, s.telaInicial},
 		{"GET /portaria", logados, s.telaPortaria},
 		{"GET /portaria/{id}", logados, s.telaLeitor},
 		{"POST /portaria/{id}/consultar", logados, s.consultarEntrada},
@@ -158,6 +155,8 @@ func (s *Servidor) rotas() []rota {
 		{"POST /vendas/{id}/link-de-extras", soAdmin, s.gerarLinkDeExtras},
 		{"GET /vendas", soAdmin, s.telaVendas},
 		{"GET /vendas.csv", soAdmin, s.exportarVendas},
+		{"GET /vendas/{id}", soAdmin, s.telaVenda},
+		{"GET /inadimplentes", soAdmin, s.telaInadimplentes},
 		{"GET /alertas", soAdmin, s.telaAlertas},
 		{"GET /aprovacoes", soAdmin, s.telaAprovacoes},
 		{"POST /vendas/{id}/aprovar", soAdmin, s.aprovarVenda},
@@ -248,7 +247,7 @@ func (s *Servidor) exigirLogin(a acesso, prox http.Handler) http.Handler {
 // inicio é a primeira página de cada papel.
 func inicio(p auth.Papel) string {
 	if p == auth.Admin {
-		return "/eventos"
+		return "/"
 	}
 	return "/portaria"
 }
@@ -263,7 +262,7 @@ func render(w http.ResponseWriter, r *http.Request, status int, c templ.Componen
 
 func falha(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, evento.ErrNaoEncontrado) || errors.Is(err, aprovacao.ErrNaoEncontrada) ||
-		errors.Is(err, ingresso.ErrNaoEncontrado) {
+		errors.Is(err, ingresso.ErrNaoEncontrado) || errors.Is(err, visao.ErrNaoEncontrada) {
 		http.NotFound(w, r)
 		return
 	}
@@ -386,8 +385,8 @@ func (s *Servidor) eventoDaRota(w http.ResponseWriter, r *http.Request) (evento.
 	return e, true
 }
 
-// detalharEvento é a visão geral: dados do evento e os botões para gerar
-// link, ver o histórico de links e editar.
+// detalharEvento mostra os dados do evento, os botões e o resumo de ocupação e
+// valores.
 func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.eventoDaRota(w, r)
 	if !ok {
@@ -398,7 +397,12 @@ func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaEvento(e, antigos, s.lerRecados(r)))
+	resumo, err := s.visao.ResumirEvento(r.Context(), e.ID)
+	if err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaEvento(e, resumo, antigos, s.lerRecados(r)))
 }
 
 func (s *Servidor) telaEditarEvento(w http.ResponseWriter, r *http.Request) {

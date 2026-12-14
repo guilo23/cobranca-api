@@ -401,9 +401,9 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 					<tbody>
 						for _, v := range vendas {
 							<tr>
-								<td>{ idTexto(v.ID) }</td>
+								<td><a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>{ idTexto(v.ID) }</a></td>
 								<td>
-									{ v.Comprador }
+									<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>{ v.Comprador }</a>
 									<br/>
 									<small>{ cpfBR(v.CPF) } · { v.Email } · { v.Telefone }</small>
 									if v.PodeGerarExtras() {
@@ -425,7 +425,7 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 									{ strconv.Itoa(v.Quantidade) }
 									if v.Extras > 0 {
 										<br/>
-										<small>{ strconv.Itoa(v.Extras) } extras</small>
+										<small>{ extrasTexto(v.Extras) }</small>
 									}
 								</td>
 								<td>{ dinheiro.Reais(v.TotalCentavos) }</td>
@@ -492,7 +492,7 @@ templ paginaAlertas(alertas []visao.Alerta, fila email.Situacao, agora time.Time
 								<td>{ quando(a.CriadoEm) }</td>
 								if a.VendaID != nil {
 									<td><a href={ templ.SafeURL(caminho(*a.EventoID, "")) }>{ a.Evento }</a></td>
-									<td>#{ idTexto(*a.VendaID) } · { a.Comprador }</td>
+									<td><a href={ templ.SafeURL(rotaVenda(*a.VendaID, "")) }>#{ idTexto(*a.VendaID) } · { a.Comprador }</a></td>
 								} else {
 									<td colspan="2">Geral</td>
 								}

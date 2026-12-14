@@ -55,6 +55,37 @@ func podeReenviar(v aprovacao.Resumo, linhas []ingresso.Linha) bool {
 // temTitulares diz se o comprador já preencheu o formulário dos titulares.
 func temTitulares(st venda.Status) bool { return st.Cobravel() || st == venda.Paga }
 
+// tabelaDeTitulares mostra cada titular, o ingresso e o que dá para fazer.
+templ tabelaDeTitulares(v aprovacao.Resumo, linhas []ingresso.Linha) {
+	<table>
+		<thead>
+			<tr><th>Titular</th><th>CPF</th><th>Ingresso</th><th></th></tr>
+		</thead>
+		<tbody>
+			for _, l := range linhas {
+				<tr>
+					<td>{ l.Nome }</td>
+					<td>{ cpfBR(l.CPF) }</td>
+					<td>{ situacaoDoIngresso(l) }</td>
+					<td>
+						<div class="acoes">
+							if l.IngressoID != nil {
+								<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/pdf") }>Baixar PDF</a>
+							}
+							if l.UsadoEm != nil {
+								<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/desfazer") }>Desfazer check-in</a>
+							}
+							if v.Status.Ativa() && l.PodeCorrigir() {
+								<a href={ templ.SafeURL(rotaVenda(v.ID, "/titulares/"+idTexto(l.TitularID))) }>Corrigir</a>
+							}
+						</div>
+					</td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
 templ paginaIngressos(v aprovacao.Resumo, linhas []ingresso.Linha, rc recados) {
 	@painel("Ingressos da venda") {
 		@mostrarRecados(rc)
@@ -63,33 +94,7 @@ templ paginaIngressos(v aprovacao.Resumo, linhas []ingresso.Linha, rc recados) {
 			if len(linhas) == 0 {
 				<p>O comprador ainda não informou os titulares.</p>
 			} else {
-				<table>
-					<thead>
-						<tr><th>Titular</th><th>CPF</th><th>Ingresso</th><th></th></tr>
-					</thead>
-					<tbody>
-						for _, l := range linhas {
-							<tr>
-								<td>{ l.Nome }</td>
-								<td>{ cpfBR(l.CPF) }</td>
-								<td>{ situacaoDoIngresso(l) }</td>
-								<td>
-									<div class="acoes">
-										if l.IngressoID != nil {
-											<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/pdf") }>Baixar PDF</a>
-										}
-										if l.UsadoEm != nil {
-											<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/desfazer") }>Desfazer check-in</a>
-										}
-										if v.Status.Ativa() && l.PodeCorrigir() {
-											<a href={ templ.SafeURL(rotaVenda(v.ID, "/titulares/"+idTexto(l.TitularID))) }>Corrigir</a>
-										}
-									</div>
-								</td>
-							</tr>
-						}
-					</tbody>
-				</table>
+				@tabelaDeTitulares(v, linhas)
 				if !temTitulares(v.Status) {
 					<p><small>A venda está { v.Status.Texto() }: os ingressos dela não valem.</small></p>
 				} else if v.Status == venda.AguardandoPagamento {
@@ -102,7 +107,7 @@ templ paginaIngressos(v aprovacao.Resumo, linhas []ingresso.Linha, rc recados) {
 						<button type="submit">Reenviar ingressos</button>
 					</form>
 				}
-				<a href="/vendas">Voltar às vendas</a>
+				<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Voltar à venda</a>
 			</div>
 			if podeReenviar(v, linhas) {
 				<p><small>Reenviar manda um e-mail por ingresso para o comprador, com os mesmos QRs.</small></p>

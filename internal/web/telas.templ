@@ -6,6 +6,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
 	"github.com/guilo23/cobranca-api/internal/evento"
+	"github.com/guilo23/cobranca-api/internal/visao"
 )
 
 func caminho(id int64, sufixo string) string {
@@ -69,10 +70,12 @@ templ painel(titulo string) {
 		<div class="painel">
 			<nav class="menu">
 				<strong>Cobrança</strong>
+				<a href="/">Visão geral</a>
 				<a href="/eventos">Eventos</a>
 				<a href="/vendas">Vendas</a>
 				<a href="/aprovacoes">Aprovações</a>
 				<a href="/cobrancas">Cobranças</a>
+				<a href="/inadimplentes">Inadimplentes</a>
 				<a href="/alertas">Alertas</a>
 				<a href="/portaria">Portaria</a>
 				<form method="post" action="/logout">
@@ -198,9 +201,9 @@ func periodoBR(e evento.Evento) string {
 	return quando(*e.VendasInicio) + " a " + quando(*e.VendasFim)
 }
 
-// paginaEvento é a visão geral do evento: dados só para leitura e os botões.
-// A área abaixo do cabeçalho fica para o resumo e os gráficos (Fase 9).
-templ paginaEvento(e evento.Evento, pdfsAntigos int, rc recados) {
+// paginaEvento é a visão geral do evento: dados só para leitura, os botões e o
+// resumo de ocupação e valores.
+templ paginaEvento(e evento.Evento, resumo visao.Resumo, pdfsAntigos int, rc recados) {
 	@painel(e.Nome) {
 		@mostrarRecados(rc)
 		@avisoDePDFsAntigos(e.ID, pdfsAntigos)
@@ -242,6 +245,7 @@ templ paginaEvento(e evento.Evento, pdfsAntigos int, rc recados) {
 				<p><small>Publique o evento para gerar links de compra. Publicar usa o que já está salvo.</small></p>
 			}
 		</section>
+		@resumoDoEvento(resumo)
 	}
 }
 

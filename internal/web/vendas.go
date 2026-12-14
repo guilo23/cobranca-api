@@ -46,6 +46,15 @@ func (s *Servidor) guardarLink(r *http.Request, vendaID int64, link string) {
 	s.sessoes.Put(r.Context(), chaveLink, link)
 }
 
+// destino é para onde voltar depois de uma ação: a própria venda, se o botão
+// estava no detalhe dela, ou a lista de onde ele foi apertado.
+func destino(r *http.Request, vendaID int64, lista string) string {
+	if r.PostFormValue("voltar") == "venda" {
+		return rotaVenda(vendaID, "")
+	}
+	return lista
+}
+
 func vendaDaRota(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -73,7 +82,7 @@ func (s *Servidor) aprovarVenda(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.guardarLink(r, id, "/formulario/"+token)
 	}
-	s.voltar(w, r, "/aprovacoes", err, "Venda aprovada. O e-mail com o formulário dos titulares está na fila de envio.")
+	s.voltar(w, r, destino(r, id, "/aprovacoes"), err, "Venda aprovada. O e-mail com o formulário dos titulares está na fila de envio.")
 }
 
 func (s *Servidor) rejeitarVenda(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +91,7 @@ func (s *Servidor) rejeitarVenda(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.vendas.Rejeitar(r.Context(), id, r.PostFormValue("motivo"))
-	s.voltar(w, r, "/aprovacoes", err, "Venda rejeitada.")
+	s.voltar(w, r, destino(r, id, "/aprovacoes"), err, "Venda rejeitada.")
 }
 
 func (s *Servidor) telaCobrancas(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +122,7 @@ func (s *Servidor) reenviarFormulario(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.guardarLink(r, id, "/formulario/"+token)
 	}
-	s.voltar(w, r, "/cobrancas", err, "Link novo gerado e na fila de envio. O anterior deixou de valer.")
+	s.voltar(w, r, destino(r, id, "/cobrancas"), err, "Link novo gerado e na fila de envio. O anterior deixou de valer.")
 }
 
 func (s *Servidor) telaExpirar(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +150,7 @@ func (s *Servidor) expirarVenda(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("inativar checkouts", "erro", e)
 		}
 	}
-	s.voltar(w, r, "/cobrancas", err, "Venda expirada. As vagas foram liberadas.")
+	s.voltar(w, r, rotaVenda(id, ""), err, "Venda expirada. As vagas foram liberadas.")
 }
 
 func (s *Servidor) telaCancelar(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +178,7 @@ func (s *Servidor) cancelarVenda(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("inativar checkouts", "erro", e)
 		}
 	}
-	s.voltar(w, r, "/vendas", err, "Venda cancelada. As vagas foram liberadas e o comprador será avisado por e-mail.")
+	s.voltar(w, r, rotaVenda(id, ""), err, "Venda cancelada. As vagas foram liberadas e o comprador será avisado por e-mail.")
 }
 
 func (s *Servidor) novoLinkPagamento(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +190,7 @@ func (s *Servidor) novoLinkPagamento(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		s.guardarLink(r, id, "/pagar/"+token)
 	}
-	s.voltar(w, r, "/cobrancas", err, "Link de pagamento novo gerado e na fila de envio. O anterior deixou de valer.")
+	s.voltar(w, r, destino(r, id, "/cobrancas"), err, "Link de pagamento novo gerado e na fila de envio. O anterior deixou de valer.")
 }
 
 func (s *Servidor) liberarEntrada(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +198,7 @@ func (s *Servidor) liberarEntrada(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.voltar(w, r, "/cobrancas", s.cobranca.LiberarEntrada(r.Context(), id), "Entrada liberada.")
+	s.voltar(w, r, destino(r, id, "/cobrancas"), s.cobranca.LiberarEntrada(r.Context(), id), "Entrada liberada.")
 }
 
 // telaTitulares é o estado da tela do formulário do comprador.
