@@ -22,11 +22,14 @@ func (a *ambiente) texto(sql string, args ...any) (s string) {
 	return s
 }
 
-func (a *ambiente) corrigir(vendaID int64) {
+// corrigir troca o e-mail e devolve quantos e-mails entraram na fila.
+func (a *ambiente) corrigir(vendaID int64) int {
 	a.t.Helper()
-	if err := a.svc.CorrigirEmail(context.Background(), vendaID, " "+novoEmail+" "); err != nil {
+	n, err := a.svc.CorrigirEmail(context.Background(), vendaID, " "+novoEmail+" ")
+	if err != nil {
 		a.t.Fatal(err)
 	}
+	return n
 }
 
 func TestCorrigirEmailTrocaOFormulario(t *testing.T) {
@@ -116,7 +119,9 @@ func TestCorrigirEmailTrocaLinksEIngressos(t *testing.T) {
 		WHERE c.venda_id = $1 AND p.numero = 2`, pacote)
 	antes := a.texto("SELECT max(id)::text FROM emails")
 
-	a.corrigir(dosExtras) // a partir dos extras, alcança o pacote
+	if n := a.corrigir(dosExtras); n != 3 { // a partir dos extras, alcança o pacote
+		t.Errorf("e-mails na fila = %d", n)
+	}
 
 	if ingressos(pacote) != "2:1" || ingressos(alheia) != "1:0" {
 		t.Errorf("ingressos válidos:trocados = %s, da outra venda %s", ingressos(pacote), ingressos(alheia))
@@ -147,18 +152,54 @@ func TestCorrigirEmailRecusado(t *testing.T) {
 	ev := a.evento("A", [3]string{"1", cpfA, "1"})
 	v := a.venda(ev, "1")
 	for _, invalido := range []string{"", "sem-arroba", "Ana <a@x.com>", "p@exemplo.com"} {
-		recusa(t, a.svc.CorrigirEmail(ctx, v, invalido))
+		_, err := a.svc.CorrigirEmail(ctx, v, invalido)
+		recusa(t, err)
 	}
-	if err := a.svc.CorrigirEmail(ctx, 999, novoEmail); !errors.Is(err, aprovacao.ErrNaoEncontrada) {
+	if _, err := a.svc.CorrigirEmail(ctx, 999, novoEmail); !errors.Is(err, aprovacao.ErrNaoEncontrada) {
 		t.Fatalf("inexistente: %v", err)
 	}
 	// Pendente: só corrige; nada a reenviar.
-	a.corrigir(v)
+	if n := a.corrigir(v); n != 0 {
+		t.Fatalf("e-mails na fila = %d", n)
+	}
 	if got := a.texto("SELECT count(*)::text FROM emails"); got != "0" || a.status(v) != "pendente" {
 		t.Fatalf("e-mails = %s, status = %s", got, a.status(v))
 	}
 	if err := a.svc.Rejeitar(ctx, v, "x"); err != nil {
 		t.Fatal(err)
 	}
-	recusa(t, a.svc.CorrigirEmail(ctx, v, "outro@exemplo.com"))
+	_, err := a.svc.CorrigirEmail(ctx, v, "outro@exemplo.com")
+	recusa(t, err)
+}
+
+// Venda paga com o ingresso já usado: o endereço muda, e nada é enviado.
+func TestCorrigirEmailSemNadaAReenviar(t *testing.T) {
+	ctx := context.Background()
+	a := montar(t)
+	v := a.venda(a.evento("A", [3]string{"1", cpfA, "1"}), "1")
+	link, err := a.svc.EnviarTitulares(ctx, a.aprovar(v), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb := falso.Novo()
+	cobrancas := cobranca.Novo(a.pool, pb, func() time.Time { return a.agora }, "")
+	if _, err := cobrancas.Pagar(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := cobrancas.Conciliar(ctx, pb.Pagar(pb.Pedidos()[0].ID, a.agora)); err != nil {
+		t.Fatal(err)
+	}
+	a.entregar()
+	if _, err := a.pool.Exec(ctx, `WITH u AS (INSERT INTO usuarios (email, nome, senha_hash, papel)
+			VALUES ('p@x.com', 'P', 'x', 'portaria') RETURNING id)
+		UPDATE ingressos SET usado_em = now(), usado_via = 'qr', usado_por = u.id FROM u`); err != nil {
+		t.Fatal(err)
+	}
+	if n := a.corrigir(v); n != 0 {
+		t.Errorf("e-mails na fila = %d", n)
+	}
+	if got := a.texto(`SELECT v.email || ' ' || (i.invalidado_em IS NULL) FROM vendas v
+		JOIN ingressos i ON i.venda_id = v.id`); got != novoEmail+" true" {
+		t.Errorf("venda = %s", got)
+	}
 }

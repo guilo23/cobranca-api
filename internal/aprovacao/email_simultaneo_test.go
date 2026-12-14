@@ -169,7 +169,7 @@ func TestCorrigirEmailDuranteAConciliacao(t *testing.T) {
 		largada := make(chan struct{})
 		var wg sync.WaitGroup
 		for nome, f := range map[string]func() error{
-			"corrigir":  func() error { return a.svc.CorrigirEmail(ctx, r.venda, novoEmail) },
+			"corrigir":  func() error { _, err := a.svc.CorrigirEmail(ctx, r.venda, novoEmail); return err },
 			"conciliar": func() error { return cobrancas.Conciliar(ctx, r.pago) },
 			"fila":      func() error { return a.fila.Processar(ctx) },
 		} {

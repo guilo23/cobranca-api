@@ -31,7 +31,7 @@ func (s *Servidor) corrigirEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	novo := r.PostFormValue("email")
-	err := s.vendas.CorrigirEmail(r.Context(), id, novo)
+	n, err := s.vendas.CorrigirEmail(r.Context(), id, novo)
 	if recusa, ok := errors.AsType[venda.Recusa](err); ok {
 		v, err := s.vendas.Obter(r.Context(), id)
 		if err != nil {
@@ -41,8 +41,11 @@ func (s *Servidor) corrigirEmail(w http.ResponseWriter, r *http.Request) {
 		render(w, r, http.StatusUnprocessableEntity, paginaCorrigirEmail(v, novo, recusa.Error()))
 		return
 	}
-	s.voltar(w, r, rotaVenda(id, ""), err,
-		"E-mail corrigido. Os links e os QRs não usados que já tinham saído deixaram de valer; os novos estão na fila de envio.")
+	aviso := "E-mail corrigido. Os links e os QRs não usados que já tinham saído deixaram de valer; os novos estão na fila de envio."
+	if n == 0 {
+		aviso = "E-mail corrigido. Nada foi enviado: não há link aberto nem ingresso por usar."
+	}
+	s.voltar(w, r, rotaVenda(id, ""), err, aviso)
 }
 
 // pagamentoDaRota carrega o pagamento do {id} e a venda dele.

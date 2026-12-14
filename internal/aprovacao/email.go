@@ -20,12 +20,15 @@ import (
 // Os e-mails anteriores podem ter ido para outra pessoa: os links enviados e
 // os QRs ainda não usados deixam de valer, e outros saem para o endereço novo
 // (ADR 0016). Endereço inválido ou igual ao atual devolve Recusa.
-func (s *Servico) CorrigirEmail(ctx context.Context, vendaID int64, novo string) error {
+//
+// Devolve quantos e-mails entraram na fila: nenhum se a venda não tem link
+// aberto nem ingresso por usar.
+func (s *Servico) CorrigirEmail(ctx context.Context, vendaID int64, novo string) (enfileirados int, err error) {
 	novo = strings.TrimSpace(novo)
 	if !email.EnderecoValido(novo) {
-		return Recusa("Informe um e-mail válido.")
+		return 0, Recusa("Informe um e-mail válido.")
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var eventoID, clienteID, pacoteID int64
 		err := tx.QueryRow(ctx, "SELECT evento_id, cliente_id, coalesce(venda_pacote_id, id) FROM vendas WHERE id = $1",
 			vendaID).Scan(&eventoID, &clienteID, &pacoteID)
@@ -93,7 +96,15 @@ func (s *Servico) CorrigirEmail(ctx context.Context, vendaID int64, novo string)
 			if err := ingresso.Trocar(ctx, tx, v.ID, s.agora(), "E-mail do comprador corrigido."); err != nil {
 				return err
 			}
+			// Os anteriores foram cancelados acima: o que está pendente é novo.
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM emails WHERE venda_id = $1 AND status = 'pendente'",
+				v.ID).Scan(&n); err != nil {
+				return err
+			}
+			enfileirados += n
 		}
 		return nil
 	})
+	return enfileirados, err
 }

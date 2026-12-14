@@ -85,18 +85,22 @@ func TestAcoesSobreOPagamento(t *testing.T) {
 func TestCorrigirEmailPeloPainel(t *testing.T) {
 	a, venda := montarVenda(t, Opcoes{MostrarLinks: true})
 	a.entrar(t)
+	// Pendente: não há o que reenviar, e o aviso não promete e-mail.
+	corpo := a.postar(t, venda+"/email", url.Values{"email": {"ana.nova@exemplo.com"}})
+	conter(t, corpo, true, "E-mail corrigido. Nada foi enviado")
+	conter(t, corpo, false, "na fila de envio")
 	a.aprovar(t, venda)
-	_, corpo := a.pedir(t, "GET", venda, nil)
+	_, corpo = a.pedir(t, "GET", venda, nil)
 	conter(t, corpo, true, venda+"/email")
 	_, corpo = a.pedir(t, "GET", venda+"/email", nil)
-	conter(t, corpo, true, `value="ana@exemplo.com"`)
+	conter(t, corpo, true, `value="ana.nova@exemplo.com"`)
 	resp, corpo := a.pedir(t, "POST", venda+"/email", url.Values{"email": {"errado"}})
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("inválido: %d", resp.StatusCode)
 	}
 	conter(t, corpo, true, "Informe um e-mail válido.", `value="errado"`)
 	corpo = a.postar(t, venda+"/email", url.Values{"email": {"ana.certa@exemplo.com"}})
-	conter(t, corpo, true, "E-mail corrigido.", "ana.certa@exemplo.com", "na fila de envio")
+	conter(t, corpo, true, "E-mail corrigido. Os links", "os novos estão na fila de envio", "ana.certa@exemplo.com")
 	if resp, _ = a.pedir(t, "GET", "/vendas/999/email", nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("inexistente: %d", resp.StatusCode)
 	}

@@ -68,7 +68,7 @@ func paginaCorrigirEmail(v aprovacao.Resumo, digitado, erro string) templ.Compon
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<p>Os e-mails anteriores podem ter ido para outra pessoa. Por isso, os links do formulário e de pagamento já enviados deixam de valer, os QRs ainda não usados são trocados, e tudo é enviado de novo para o endereço novo. <strong>Um PDF que o comprador já repassou aos titulares para de funcionar.</strong></p><p>A correção vale também para o cadastro do comprador e para as outras vendas ativas deste pacote, incluindo as de extras.</p><label>E-mail <input type=\"email\" name=\"email\" value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<p>Os e-mails anteriores podem ter ido para outra pessoa. Por isso, os links do formulário e de pagamento já enviados deixam de valer, os QRs ainda não usados são trocados, e os novos são enviados para o endereço novo. Ingresso já usado não é reenviado. <strong>Um PDF que o comprador já repassou aos titulares para de funcionar.</strong></p><p>A correção vale também para o cadastro do comprador e para as outras vendas ativas deste pacote, incluindo as de extras.</p><label>E-mail <input type=\"email\" name=\"email\" value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
