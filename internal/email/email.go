@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/mail"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,15 @@ const (
 
 // ValidadeDoFormulario conta do envio efetivo do e-mail.
 const ValidadeDoFormulario = 24 * time.Hour
+
+// maxEndereco limita o endereço digitado.
+const maxEndereco = 200
+
+// EnderecoValido confere o formato do endereço, sem nome nem espaços em volta.
+func EnderecoValido(s string) bool {
+	a, err := mail.ParseAddress(s)
+	return err == nil && a.Address == s && len(s) <= maxEndereco
+}
 
 // Pedido é um e-mail a enfileirar.
 type Pedido struct {

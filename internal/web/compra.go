@@ -275,7 +275,8 @@ func (s *Servidor) exportarVendas(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Servidor) telaAlertas(w http.ResponseWriter, r *http.Request) {
-	alertas, err := s.visao.Alertas(r.Context(), 500)
+	resolvidos := r.URL.Query().Get("resolvidos") == "sim"
+	alertas, err := s.visao.Alertas(r.Context(), resolvidos, 500)
 	if err != nil {
 		falha(w, r, err)
 		return
@@ -285,5 +286,5 @@ func (s *Servidor) telaAlertas(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaAlertas(alertas, fila, time.Now()))
+	render(w, r, http.StatusOK, paginaAlertas(alertas, resolvidos, fila, time.Now(), s.lerRecados(r)))
 }

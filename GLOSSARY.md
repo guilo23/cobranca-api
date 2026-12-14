@@ -45,12 +45,16 @@ Direito de uma entrada no evento, em nome de um titular. É emitido no 1º pagam
 _Avoid_: Bilhete, convite
 
 **QR do ingresso**:
-Código do PDF lido na portaria, com um token aleatório e nenhum dado pessoal. Não muda no reenvio; muda na correção do titular.
+Código do PDF lido na portaria, com um token aleatório e nenhum dado pessoal. Não muda no reenvio; muda na correção do titular e na do e-mail.
 _Avoid_: QR (sem qualificar), código do ingresso
 
 **Correção do titular**:
 Mudança, pelo admin, do nome ou do CPF de um titular. Invalida o ingresso emitido e emite outro.
 _Avoid_: Transferência, troca de titular
+
+**Correção do e-mail**:
+Mudança, pelo admin, do e-mail do comprador. Invalida os links e os QRs não usados que já saíram e envia outros para o endereço novo.
+_Avoid_: Reenvio (que não invalida o QR)
 
 **Cobrança**:
 O conjunto das parcelas de uma venda, criado quando o comprador envia os titulares. No cartão e no Pix à vista, tem uma única parcela.
@@ -131,3 +135,7 @@ _Avoid_: Cancelamento, invalidação
 **Quitar**:
 Considerar uma parcela totalmente paga, sem saldo a cobrar.
 _Avoid_: Baixar, liquidar
+
+**Perdoar a diferença**:
+Decisão do admin de quitar uma parcela com um pagamento que não a quitou sozinho, por atraso ou valor diferente.
+_Avoid_: Desconto, abono

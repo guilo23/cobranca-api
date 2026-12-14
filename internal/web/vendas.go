@@ -186,7 +186,11 @@ func (s *Servidor) novoLinkPagamento(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	token, err := s.cobranca.NovoLink(r.Context(), id)
+	numero, err := strconv.Atoi(r.PostFormValue("parcela"))
+	if err != nil { // a lista de cobranças só tem vendas à espera da 1ª
+		numero = 1
+	}
+	token, err := s.cobranca.NovoLink(r.Context(), id, numero)
 	if err == nil {
 		s.guardarLink(r, id, "/pagar/"+token)
 	}

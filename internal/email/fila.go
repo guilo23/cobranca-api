@@ -153,6 +153,9 @@ func (f *Fila) montar(ctx context.Context, e *pego) (Mensagem, error) {
 		&d.Comprador, &d.Evento, &d.Quantidade, &d.Metodo, &d.DeTotal); err != nil {
 		return Mensagem{}, err
 	}
+	if err := f.conferirLink(ctx, *e); err != nil {
+		return Mensagem{}, err
+	}
 	switch e.tipo {
 	case Formulario:
 		d.Link = f.base + "/formulario/" + e.token
@@ -182,6 +185,40 @@ func (f *Fila) montar(ctx context.Context, e *pego) (Mensagem, error) {
 	return Mensagem{Para: e.para, NomePara: d.Comprador, Assunto: assunto, Texto: texto, HTML: html, Anexos: anexos}, err
 }
 
+// errLinkTrocado: o link do e-mail deixou de valer depois que ele saiu da
+// fila para envio.
+var errLinkTrocado = errors.New("o link do e-mail não vale mais")
+
+// conferirLink garante que o e-mail leva o link atual de uma venda que não foi
+// encerrada. Quem troca o link ou encerra a venda cancela os e-mails
+// pendentes, mas não o que está em envio; se esse envio
+// falha, o e-mail volta à fila com um link morto e, na correção do e-mail do
+// comprador, com o endereço errado.
+func (f *Fila) conferirLink(ctx context.Context, e pego) error {
+	var consulta string
+	h := sha256.Sum256([]byte(e.token))
+	args := []any{e.vendaID, h[:]}
+	switch e.tipo {
+	case Formulario:
+		consulta = "SELECT EXISTS (SELECT 1 FROM vendas WHERE id = $1 AND formulario_token_hash = $2)"
+	case Pagamento:
+		consulta = `SELECT EXISTS (SELECT 1 FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
+			JOIN vendas v ON v.id = c.venda_id WHERE v.id = $1 AND p.link_token_hash = $2 AND p.numero = $3
+				AND v.status NOT IN ('expirada', 'cancelada'))`
+		args = append(args, *e.parcela)
+	default:
+		return nil
+	}
+	var vale bool
+	if err := f.pool.QueryRow(ctx, consulta, args...).Scan(&vale); err != nil {
+		return err
+	}
+	if !vale {
+		return errLinkTrocado
+	}
+	return nil
+}
+
 // registrar grava o resultado do envio.
 func (f *Fila) registrar(ctx context.Context, e pego, errEnvio error) error {
 	agora := f.agora()
@@ -190,10 +227,10 @@ func (f *Fila) registrar(ctx context.Context, e pego, errEnvio error) error {
 	case errEnvio == nil:
 		return pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error { return f.enviado(ctx, tx, e, agora) })
 
-	case errors.Is(errEnvio, pdf.ErrInvalido):
-		// O ingresso foi invalidado com o e-mail na fila (ou voltando de uma
-		// falha): não há o que enviar nem o que avisar.
-		_, err := f.pool.Exec(ctx, `UPDATE emails SET status = 'cancelado', enviando_desde = NULL
+	case errors.Is(errEnvio, pdf.ErrInvalido), errors.Is(errEnvio, errLinkTrocado):
+		// O ingresso ou o link deixou de valer com o e-mail na fila (ou voltando
+		// de uma falha): não há o que enviar nem o que avisar.
+		_, err := f.pool.Exec(ctx, `UPDATE emails SET status = 'cancelado', enviando_desde = NULL, token = NULL
 			WHERE id = $1 AND status = 'enviando'`, e.id)
 		return err
 

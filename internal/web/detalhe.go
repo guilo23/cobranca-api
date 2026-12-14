@@ -42,7 +42,7 @@ func (s *Servidor) telaVenda(w http.ResponseWriter, r *http.Request) {
 	render(w, r, http.StatusOK, paginaVenda(t, s.lerRecados(r)))
 }
 
-// alertasNoInicio são quantos alertas recentes a visão geral mostra.
+// alertasNoInicio são quantos alertas recentes a visão geral mostra, só em aberto.
 const alertasNoInicio = 5
 
 // telaGeral é o estado da visão geral.
@@ -71,7 +71,7 @@ func (s *Servidor) telaInicial(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	if t.Alertas, err = s.visao.Alertas(ctx, alertasNoInicio); err != nil {
+	if t.Alertas, err = s.visao.Alertas(ctx, false, alertasNoInicio); err != nil {
 		falha(w, r, err)
 		return
 	}

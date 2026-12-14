@@ -98,16 +98,19 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Inadimplente: venda com pelo menos uma parcela em atraso; volta a parcelando só quando nenhuma estiver em atraso.
 - Cancelamento automático depois de 90 dias de atraso da parcela em atraso mais antiga ainda aberta (no 91º dia; até o 90º o link ainda cobra). Antes de cancelar, o sistema consulta no PagBank os pedidos em aberto da venda, para não perder um pagamento cujo aviso não chegou; sem resposta do PagBank, tenta de novo na próxima hora. Se houver um QR ainda válido, criado na última hora do 90º dia, espera ele vencer; no 91º dia o link não gera QR novo (ADR 0014).
 - Cancelamento manual pelo admin, com motivo e confirmação, em qualquer venda ativa (pendente, aguardando titulares, aguardando pagamento, parcelando, inadimplente ou paga): invalida ingressos e links, tira os e-mails da fila, libera vagas, inativa Checkout aberto (ADR 0003). Manual ou automático, o comprador recebe um e-mail de cancelamento, sem o motivo (PENDENTE: confirmar com o cliente).
-- Reembolso: o negócio não quer devolver. PENDENTE de validação jurídica (CDC arts. 49 e 53). Feito no painel do PagBank e só registrado no sistema (valor, data, motivo).
-- Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004).
-- Correção pelo admin: e-mail do comprador (invalida links enviados e reenvia) e nome/CPF do titular (invalida o QR e reenvia o PDF); ingresso usado não muda. O admin não cria vendas nem muda quantidade, forma de pagamento ou parcelas, e não ignora o limite.
+- Reembolso: o negócio não quer devolver. PENDENTE de validação jurídica (CDC arts. 49 e 53). Feito no painel do PagBank e só registrado no sistema (valor, data, motivo), ligado a um pagamento, parcial ou total, até o valor pago. O registro não cancela a venda, vale também para venda encerrada e não é apagado.
+- Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004). Reembolso registrado antes do aviso não bloqueia nem alerta, até o valor registrado; registrado depois, a entrada continua bloqueada até "Liberar entrada".
+- Pagamento que não quitou (ADR 0002): "Quitar perdoando a diferença", com confirmação, só com a parcela aberta, a venda cobrável e o pagamento não devolvido. Quita na data do pagamento, com os mesmos efeitos de um pagamento normal.
+- "Novo link de pagamento" vale para qualquer parcela aberta que já tenha link; o anterior deixa de valer.
+- Correção do e-mail do comprador, pelo admin, em venda ativa: vale para a venda, as outras vendas ativas do mesmo pacote (pacote e extras) e o cadastro do cliente; outros eventos não mudam. Invalida os links do formulário e de pagamento já enviados e os QRs não usados, e envia tudo de novo para o endereço novo (ADR 0016).
+- Correção pelo admin do nome/CPF do titular (invalida o QR e reenvia o PDF); ingresso usado não muda. O admin não cria vendas nem muda quantidade, forma de pagamento ou parcelas, e não ignora o limite.
 - Webhooks idempotentes. O aviso não é assinado no sandbox: vale só como aviso, e o pedido citado é consultado na API do PagBank, que é a fonte do estado (ADR 0013).
 - A chamada que cria o pedido no PagBank continua mesmo se o comprador fechar a página, e o resultado é gravado. Assim o QR criado é reaproveitado, em vez de virar pedido órfão.
 
 ## E-mail
 - Envio pela Gmail API (escopo gmail.send) com a conta dedicada; o refresh token é gerado pelo comando `autorizar-gmail`. HTML com versão em texto; remetente com o nome de `GMAIL_NOME_REMETENTE`.
 - Fila com prioridade: links de parcela, formulários, ingressos, reenvios; ordem de chegada dentro de cada grupo. Reenvio é o que o admin pede ("Reenviar link", "Novo link de pagamento").
-- O e-mail é enfileirado na mesma transação que gera o link. Link novo (reenvio) cancela o e-mail anterior ainda na fila; venda expirada tira os seus da fila.
+- O e-mail é enfileirado na mesma transação que gera o link. Link novo (reenvio) cancela o e-mail anterior ainda na fila; venda expirada tira os seus da fila. Se o anterior já estava em envio e falhar, não é tentado de novo.
 - O e-mail guarda o token só até o envio (ou até falhar ou ser cancelado), para o reenvio levar o mesmo link (ADR 0010).
 - Limite do Gmail (cerca de 500/dia) ou 429: pausa a fila até a hora indicada (sem hora, 1 hora), mantém o e-mail na fila e alerta.
 - Falha de autorização: pausa a fila, alerta e tenta de novo sozinha a cada hora. O alerta não se repete enquanto o motivo for o mesmo; um envio certo encerra a pausa. Reiniciar a aplicação (necessário para trocar o token) também encerra a pausa por autorização; a de cota continua.
@@ -118,7 +121,7 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - O e-mail de cancelamento entra na fila com a prioridade dos reenvios.
 
 ## Ingressos e portaria
-- PDF com evento, data, local, titular, CPF mascarado (`***.456.789-**`) e QR (apenas token aleatório). Montado na hora do envio ou do download, com os dados atuais; o QR é sempre o mesmo (ADR 0015).
+- PDF com evento, data, local, titular, CPF mascarado (`***.456.789-**`) e QR (apenas token aleatório). Montado na hora do envio ou do download, com os dados atuais; o QR é sempre o mesmo (ADR 0015), até a correção do titular ou do e-mail do comprador (ADR 0016).
 - Emitido na quitação da 1ª parcela da própria venda, um e-mail por ingresso; a venda de extras emite os dela. Inadimplência ou entrada bloqueada não impedem a emissão nem o envio: o bloqueio é na portaria. O agendador de hora em hora emite os que faltarem.
 - "Ingressos" na lista de vendas: situação de cada ingresso, "Baixar PDF" (só admin), "Reenviar ingressos" (mesmos QRs) e "Corrigir" o titular. Ingresso usado não é reenviado nem corrigido.
 - Correção do titular: nome ou CPF, com as mesmas validações do formulário. Invalida o QR antigo, guarda os dados de antes e envia um PDF novo. Do 1º titular do pacote (o comprador) só o nome muda; com o CPF errado, cancela e vende de novo. Antes do 1º pagamento, só corrige os dados.
@@ -137,11 +140,12 @@ Painel: login, visão geral, eventos (lista, novo com pacote e extra, detalhe co
 - Novo link de compra: gerar com apelido e, opcionalmente, "permitir dias 1 a 4"; o link gerado aparece na mesma página, pronto para copiar.
 - Histórico de links: links de compra e de extras com situação (aberto, usado com a venda, expirado, revogado) e a última recusa; copiar e revogar os abertos.
 - Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, tipo (pacote ou extras), ingressos, total, método, status, pago e em aberto; botão "Link de extras" ao lado do comprador com pacote ativo e 1º pagamento feito; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
-- Visão geral: página inicial do admin, com o que espera uma ação (aprovações, vendas sem titulares, sem o 1º pagamento, inadimplentes e com entrada bloqueada), os próximos eventos com ocupação e valores, e os últimos alertas.
+- Visão geral: página inicial do admin, com o que espera uma ação (aprovações, vendas sem titulares, sem o 1º pagamento, inadimplentes e com entrada bloqueada), os próximos eventos com ocupação e valores, e os alertas em aberto.
 - Detalhe da venda: comprador, titulares e ingressos, check-ins desfeitos com o motivo, parcelas (vencimento, valor, situação), pagamentos (com os juros do cartão à parte), vendas de extras do pacote, e-mails, alertas e as ações da venda num só lugar. Mostra só as ações que valem no status atual; a ação feita ali volta para ali.
 - Resumo do evento: capacidade, ingressos por status (pendentes, aguardando, parcelando, inadimplentes, pagos), vagas livres, valor recebido e a receber.
   - Recebido: sem os juros do cartão, que ficam com o PagBank, e sem o devolvido; inclui o que ficou de vendas canceladas.
   - A receber: parcelas abertas das vendas aprovadas e ativas, sem multa e juros. O total das pendentes de aprovação aparece à parte.
+- Alertas: os em aberto e, à parte, os resolvidos. "Marcar como resolvido" guarda quem e quando; nenhuma ação resolve um alerta sozinha.
 - Inadimplentes: vendas com parcela em atraso, calculado na hora, da mais atrasada para a menos: parcela mais antiga, dias de atraso, valor devido hoje com multa e juros, e a data do cancelamento automático.
 Comprador: formulário de compra, formulário de extras, formulário dos titulares, página do link de pagamento. Portaria: leitor de QR, busca por CPF.
 Visual: menu lateral escuro, azul de destaque (#0a5fe0), fundo claro, cartões brancos.
@@ -176,7 +180,7 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 7. PDF dos ingressos. Testes: um por ingresso; QR sem dados pessoais; reenvio; correção do titular invalida o QR antigo.
 - [x] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [x] 9a. Consultas: visão geral, detalhe da venda, resumo do evento e inadimplentes. Testes: ocupação e valores por status; juros do cartão e devolução fora do recebido; valor devido e data do cancelamento; atraso aparece sem esperar o agendador; cada status mostra só as ações que valem.
-- [ ] 9b. Ações: registrar reembolso, corrigir o e-mail do comprador, quitar perdoando a diferença (ADR 0002), novo link de qualquer parcela aberta e marcar alerta como resolvido. Validação manual no sandbox e em celular real.
+- [x] 9b. Ações: registrar reembolso, corrigir o e-mail do comprador, quitar perdoando a diferença (ADR 0002), novo link de qualquer parcela aberta e marcar alerta como resolvido. Testes: reembolsos simultâneos não passam do valor pago; reembolso registrado antes do aviso não bloqueia; quitar conta da data do pagamento; correção do e-mail troca links e QRs não usados do pacote e dos extras, e de mais nenhuma venda. Validação manual no sandbox e em celular real.
 
 ## Lançamento
 

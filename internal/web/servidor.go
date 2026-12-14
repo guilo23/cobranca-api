@@ -15,6 +15,7 @@ import (
 	"github.com/alexedwards/scs/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guilo23/cobranca-api/internal/alerta"
 	"github.com/guilo23/cobranca-api/internal/aprovacao"
 	"github.com/guilo23/cobranca-api/internal/auth"
 	"github.com/guilo23/cobranca-api/internal/cobranca"
@@ -156,8 +157,15 @@ func (s *Servidor) rotas() []rota {
 		{"GET /vendas", soAdmin, s.telaVendas},
 		{"GET /vendas.csv", soAdmin, s.exportarVendas},
 		{"GET /vendas/{id}", soAdmin, s.telaVenda},
+		{"GET /vendas/{id}/email", soAdmin, s.telaCorrigirEmail},
+		{"POST /vendas/{id}/email", soAdmin, s.corrigirEmail},
+		{"GET /pagamentos/{id}/reembolso", soAdmin, s.telaReembolso},
+		{"POST /pagamentos/{id}/reembolso", soAdmin, s.registrarReembolso},
+		{"GET /pagamentos/{id}/quitar", soAdmin, s.telaAceitar},
+		{"POST /pagamentos/{id}/quitar", soAdmin, s.aceitarPagamento},
 		{"GET /inadimplentes", soAdmin, s.telaInadimplentes},
 		{"GET /alertas", soAdmin, s.telaAlertas},
+		{"POST /alertas/{id}/resolver", soAdmin, s.resolverAlerta},
 		{"GET /aprovacoes", soAdmin, s.telaAprovacoes},
 		{"POST /vendas/{id}/aprovar", soAdmin, s.aprovarVenda},
 		{"POST /vendas/{id}/rejeitar", soAdmin, s.rejeitarVenda},
@@ -262,7 +270,8 @@ func render(w http.ResponseWriter, r *http.Request, status int, c templ.Componen
 
 func falha(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, evento.ErrNaoEncontrado) || errors.Is(err, aprovacao.ErrNaoEncontrada) ||
-		errors.Is(err, ingresso.ErrNaoEncontrado) || errors.Is(err, visao.ErrNaoEncontrada) {
+		errors.Is(err, ingresso.ErrNaoEncontrado) || errors.Is(err, visao.ErrNaoEncontrada) ||
+		errors.Is(err, cobranca.ErrNaoEncontrado) || errors.Is(err, alerta.ErrNaoEncontrado) {
 		http.NotFound(w, r)
 		return
 	}

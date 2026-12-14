@@ -95,6 +95,7 @@ type Pendencias struct {
 	AguardandoPagamento int
 	Inadimplentes       int
 	Bloqueadas          int // entrada bloqueada por devolução
+	Alertas             int // ainda não resolvidos
 }
 
 // ContarPendencias conta as vendas à espera de cada coisa, em todos os eventos.
@@ -105,9 +106,10 @@ func (s *Servico) ContarPendencias(ctx context.Context, agora time.Time) (p Pend
 		count(*) FILTER (WHERE v.status = 'aguardando_pagamento'),
 		count(*) FILTER (WHERE `+comAtraso+`),
 		count(*) FILTER (WHERE v.entrada_bloqueada_em IS NOT NULL
-			AND v.status NOT IN ('rejeitada', 'expirada', 'cancelada'))
+			AND v.status NOT IN ('rejeitada', 'expirada', 'cancelada')),
+		(SELECT count(*) FROM alertas WHERE resolvido_em IS NULL)
 		FROM vendas v`, encargos.Data(agora)).Scan(&p.Aprovacoes, &p.AguardandoTitulares, &p.AguardandoPagamento,
-		&p.Inadimplentes, &p.Bloqueadas)
+		&p.Inadimplentes, &p.Bloqueadas, &p.Alertas)
 	if err != nil {
 		err = fmt.Errorf("contar pendências: %w", err)
 	}

@@ -453,8 +453,9 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 
 // ---------- Alertas ----------
 
-templ paginaAlertas(alertas []visao.Alerta, fila email.Situacao, agora time.Time) {
+templ paginaAlertas(alertas []visao.Alerta, resolvidos bool, fila email.Situacao, agora time.Time, rc recados) {
 	@painel("Alertas") {
+		@mostrarRecados(rc)
 		<div class="cartao">
 			<h2>Fila de e-mail</h2>
 			<p>
@@ -478,13 +479,20 @@ templ paginaAlertas(alertas []visao.Alerta, fila email.Situacao, agora time.Time
 				</p>
 			}
 		</div>
-		<div class="cartao">
+		<div class="cartao larga">
+			if resolvidos {
+				<h2>Resolvidos</h2>
+				<p><a href="/alertas">Ver os em aberto</a></p>
+			} else {
+				<h2>Em aberto</h2>
+				<p><a href="/alertas?resolvidos=sim">Ver os resolvidos</a></p>
+			}
 			if len(alertas) == 0 {
 				<p>Nenhum alerta.</p>
 			} else {
 				<table>
 					<thead>
-						<tr><th>Quando</th><th>Evento</th><th>Venda</th><th>Alerta</th></tr>
+						<tr><th>Quando</th><th>Evento</th><th>Venda</th><th>Alerta</th><th></th></tr>
 					</thead>
 					<tbody>
 						for _, a := range alertas {
@@ -497,6 +505,9 @@ templ paginaAlertas(alertas []visao.Alerta, fila email.Situacao, agora time.Time
 									<td colspan="2">Geral</td>
 								}
 								<td>{ a.Mensagem }</td>
+								<td>
+									@resolucao(a, false)
+								</td>
 							</tr>
 						}
 					</tbody>

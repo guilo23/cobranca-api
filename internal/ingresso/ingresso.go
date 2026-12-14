@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -65,6 +66,28 @@ func Invalidar(ctx context.Context, tx pgx.Tx, vendaID int64, agora time.Time, m
 	_, err := tx.Exec(ctx, `UPDATE ingressos SET invalidado_em = $2, motivo_invalidacao = $3
 		WHERE venda_id = $1 AND invalidado_em IS NULL`, vendaID, agora, motivo)
 	return err
+}
+
+// Trocar invalida os ingressos válidos e ainda não usados da venda e emite
+// outros, com QRs novos, quando os PDFs podem ter ido para a pessoa errada (ADR
+// 0016). Chame com a venda travada.
+func Trocar(ctx context.Context, tx pgx.Tx, vendaID int64, agora time.Time, motivo string) error {
+	linhas, err := tx.Query(ctx, `UPDATE ingressos SET invalidado_em = $2, motivo_invalidacao = $3
+		WHERE venda_id = $1 AND invalidado_em IS NULL AND usado_em IS NULL RETURNING titular_id`, vendaID, agora, motivo)
+	if err != nil {
+		return err
+	}
+	titulares, err := pgx.CollectRows(linhas, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	slices.Sort(titulares)
+	for _, t := range titulares {
+		if err := emitir(ctx, tx, vendaID, t, agora, email.PrioridadeReenvio); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Servico são as ações do painel sobre os ingressos.

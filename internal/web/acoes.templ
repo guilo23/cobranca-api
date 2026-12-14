@@ -1,0 +1,117 @@
+package web
+
+import (
+	"github.com/guilo23/cobranca-api/internal/aprovacao"
+	"github.com/guilo23/cobranca-api/internal/cobranca"
+	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/visao"
+)
+
+func rotaPagamento(id int64, sufixo string) string { return "/pagamentos/" + idTexto(id) + sufixo }
+
+templ paginaCorrigirEmail(v aprovacao.Resumo, digitado, erro string) {
+	@painel("Corrigir e-mail do comprador") {
+		<form class="cartao" method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/email")) }>
+			@resumoDaVenda(v)
+			<p>
+				Os e-mails anteriores podem ter ido para outra pessoa. Por isso, os links do formulário e de pagamento já
+				enviados deixam de valer, os QRs ainda não usados são trocados, e tudo é enviado de novo para o endereço novo.
+				<strong>Um PDF que o comprador já repassou aos titulares para de funcionar.</strong>
+			</p>
+			<p>A correção vale também para o cadastro do comprador e para as outras vendas ativas deste pacote, incluindo as de extras.</p>
+			<label>
+				E-mail
+				<input type="email" name="email" value={ digitado } required maxlength="200" autocomplete="off"/>
+				if erro != "" {
+					<span class="erro" role="alert">{ erro }</span>
+				}
+			</label>
+			<div class="acoes">
+				<button type="submit">Corrigir e reenviar</button>
+				<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Voltar</a>
+			</div>
+		</form>
+	}
+}
+
+templ erroDoReembolso(erros cobranca.Erros, campo string) {
+	if erros[campo] != "" {
+		<span class="erro">{ erros[campo] }</span>
+	}
+}
+
+templ paginaReembolso(vendaID int64, p visao.Pagamento, f cobranca.Reembolso, erros cobranca.Erros) {
+	@painel("Registrar reembolso") {
+		<form class="cartao" method="post" action={ templ.SafeURL(rotaPagamento(p.ID, "/reembolso")) }>
+			<p>
+				Pagamento de { dinheiro.Reais(p.ValorCentavos) } em { quando(p.PagoEm) }, na
+				<a href={ templ.SafeURL(rotaVenda(vendaID, "")) }>venda #{ idTexto(vendaID) }</a>.
+				if p.ReembolsadoCentavos > 0 {
+					Já registrado: { dinheiro.Reais(p.ReembolsadoCentavos) }.
+				}
+			</p>
+			<p>
+				<strong>Isto só registra.</strong> A devolução é feita no painel do PagBank. O registro não cancela a venda e não
+				pode ser apagado. Registre antes de devolver: assim o aviso do PagBank não bloqueia a entrada.
+			</p>
+			<label>
+				Valor devolvido (R$)
+				<input type="text" name="valor" value={ f.Valor } required inputmode="decimal"/>
+				@erroDoReembolso(erros, "valor")
+			</label>
+			<label>
+				Data da devolução
+				<input type="date" name="data" value={ f.Data } required/>
+				@erroDoReembolso(erros, "data")
+			</label>
+			<label>
+				Motivo
+				<textarea name="motivo" required maxlength="500" rows="3">{ f.Motivo }</textarea>
+				@erroDoReembolso(erros, "motivo")
+			</label>
+			<div class="acoes">
+				<button type="submit">Registrar reembolso</button>
+				<a href={ templ.SafeURL(rotaVenda(vendaID, "")) }>Voltar</a>
+			</div>
+		</form>
+	}
+}
+
+templ paginaAceitar(vendaID int64, p visao.Pagamento) {
+	@painel("Quitar perdoando a diferença") {
+		<section class="cartao">
+			<p>
+				Pagamento de <strong>{ dinheiro.Reais(p.ValorCentavos - p.JurosCentavos) }</strong> em { quando(p.PagoEm) }, da parcela
+				{ idTexto(int64(p.Parcela)) } da <a href={ templ.SafeURL(rotaVenda(vendaID, "")) }>venda #{ idTexto(vendaID) }</a>.
+				Não quitou porque { p.Motivo }.
+			</p>
+			if p.FaltouCentavos() > 0 {
+				<p>Diferença a perdoar: <strong>{ dinheiro.Reais(p.FaltouCentavos()) }</strong> (cobrado { dinheiro.Reais(p.CobradoCentavos) }).</p>
+			}
+			<p>
+				A parcela fica quitada na data do pagamento, e nada mais é cobrado por ela. Se for a 1ª, define os vencimentos das
+				outras e envia os ingressos. Não há como desfazer.
+			</p>
+			<div class="acoes">
+				<form method="post" action={ templ.SafeURL(rotaPagamento(p.ID, "/quitar")) }>
+					<button type="submit">Confirmar e quitar</button>
+				</form>
+				<a href={ templ.SafeURL(rotaVenda(vendaID, "")) }>Voltar</a>
+			</div>
+		</section>
+	}
+}
+
+// resolucao mostra quem resolveu o alerta ou o botão para resolver.
+templ resolucao(a visao.Alerta, naVenda bool) {
+	if a.ResolvidoEm != nil && a.ResolvidoPor != nil {
+		<small>resolvido em { quando(*a.ResolvidoEm) } por { *a.ResolvidoPor }</small>
+	} else {
+		<form method="post" action={ templ.SafeURL("/alertas/" + idTexto(a.ID) + "/resolver") }>
+			if naVenda {
+				@voltarAVenda()
+			}
+			<button class="secundario" type="submit">Marcar como resolvido</button>
+		</form>
+	}
+}

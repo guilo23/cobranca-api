@@ -88,7 +88,7 @@ func TestVisaoGeralEInadimplentes(t *testing.T) {
 	a, venda := montarVenda(t, Opcoes{})
 	a.entrar(t)
 	_, corpo := a.pedir(t, "GET", "/", nil)
-	conter(t, corpo, true, "esperando aprovação", "Festa", "2 de 10 vagas ocupadas", `class="f-pendente"`, "Nenhum alerta.")
+	conter(t, corpo, true, "esperando aprovação", "Festa", "2 de 10 vagas ocupadas", `class="f-pendente"`, "Nenhum alerta em aberto.")
 	_, corpo = a.pedir(t, "GET", "/eventos/1", nil)
 	conter(t, corpo, true, "Ocupação", "Vagas livres", "Em vendas ainda sem aprovação: R$ 200,00.")
 	// A CSP bloqueia estilo e script inline.

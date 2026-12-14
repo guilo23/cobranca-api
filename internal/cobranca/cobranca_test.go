@@ -529,7 +529,7 @@ func TestNovoLinkInvalidaOAnterior(t *testing.T) {
 	a := montar(t)
 	id, antigo := a.venda("pix", 1, 1)
 	ctx := context.Background()
-	novo, err := a.svc.NovoLink(ctx, id)
+	novo, err := a.svc.NovoLink(ctx, id, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

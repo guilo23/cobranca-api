@@ -143,6 +143,7 @@ templ paginaGeral(t telaGeral) {
 			@pendencia(t.Pendencias.AguardandoPagamento, "sem o 1º pagamento", "/cobrancas")
 			@pendencia(t.Pendencias.Inadimplentes, "inadimplentes", "/inadimplentes")
 			@pendencia(t.Pendencias.Bloqueadas, "com entrada bloqueada", "/cobrancas")
+			@pendencia(t.Pendencias.Alertas, "alertas em aberto", "/alertas")
 		</div>
 		<h2>Próximos eventos</h2>
 		if len(t.Eventos) == 0 {
@@ -163,10 +164,10 @@ templ paginaGeral(t telaGeral) {
 				</p>
 			</section>
 		}
-		<h2>Últimos alertas</h2>
+		<h2>Alertas em aberto</h2>
 		<div class="cartao">
 			if len(t.Alertas) == 0 {
-				<p>Nenhum alerta.</p>
+				<p>Nenhum alerta em aberto.</p>
 			} else {
 				<ul class="lista">
 					for _, a := range t.Alertas {

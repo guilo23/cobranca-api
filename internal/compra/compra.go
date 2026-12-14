@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/mail"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/guilo23/cobranca-api/internal/cpf"
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
+	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/venda"
 )
@@ -442,7 +442,7 @@ func interpretarComprador(f Formulario, erros Erros) pedido {
 	if !cpf.Valido(p.cpf) {
 		erros.adicionar("cpf", "CPF inválido.")
 	}
-	if a, err := mail.ParseAddress(p.email); err != nil || a.Address != p.email || len(p.email) > maxTexto {
+	if !email.EnderecoValido(p.email) {
 		erros.adicionar("email", "Informe um e-mail válido.")
 	}
 	if n := len(naoDigito.ReplaceAllString(p.telefone, "")); n < 10 || n > 13 || len(p.telefone) > 30 {

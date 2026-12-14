@@ -169,6 +169,11 @@ func (s *Servico) conciliarTransacao(ctx context.Context, p pagbank.Pedido, t pa
 		if _, err := tx.Exec(ctx, "UPDATE pagamentos SET devolvido_centavos = $2 WHERE id = $1", pagamentoID, total); err != nil {
 			return err
 		}
+		// Já registrada pelo admin: era esperada, não bloqueia nem alerta.
+		registrado, err := reembolsado(ctx, tx, pagamentoID)
+		if err != nil || total <= registrado {
+			return err
+		}
 		msg := fmt.Sprintf("O PagBank avisou devolução de %s do pagamento da parcela %d (estorno ou chargeback).",
 			dinheiro.Reais(total), parcela.numero)
 		if st.Ativa() && bloqueada == nil {
@@ -221,17 +226,23 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 			"Pagamento de %s da parcela %d registrado, mas não quitou: %s. Decida entre quitar e devolver.",
 			dinheiro.Reais(valor), numero, motivo))
 	}
-	if _, err := tx.Exec(ctx, "UPDATE parcelas SET quitada_em = $2 WHERE id = $1", tt.parcelaID, pagoEm); err != nil {
-		return 0, err
+	return id, s.quitar(ctx, tx, tt.vendaID, tt.parcelaID, numero, pagoEm)
+}
+
+// quitar marca a parcela como paga em pagoEm e atualiza a venda, que já está
+// travada.
+func (s *Servico) quitar(ctx context.Context, tx pgx.Tx, vendaID, parcelaID int64, numero int, pagoEm time.Time) error {
+	if _, err := tx.Exec(ctx, "UPDATE parcelas SET quitada_em = $2 WHERE id = $1", parcelaID, pagoEm); err != nil {
+		return err
 	}
 	// A 1ª parcela quitada define o calendário das demais (ADR 0006 e 0011) e
 	// emite os ingressos.
 	if numero == 1 {
-		if err := definirVencimentos(ctx, tx, tt.vendaID); err != nil {
-			return 0, err
+		if err := definirVencimentos(ctx, tx, vendaID); err != nil {
+			return err
 		}
-		if err := ingresso.Emitir(ctx, tx, tt.vendaID, s.agora()); err != nil {
-			return 0, err
+		if err := ingresso.Emitir(ctx, tx, vendaID, s.agora()); err != nil {
+			return err
 		}
 	}
 	// Tudo quitado: paga. Senão, o 1º pagamento leva a parcelando, e a
@@ -242,8 +253,8 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 			WHEN v.status = 'aguardando_pagamento' THEN 'parcelando'
 			WHEN v.status = 'inadimplente' AND NOT `+emAtraso+` THEN 'parcelando'
 			ELSE v.status END
-		WHERE v.id = $2`, encargos.Data(s.agora()), tt.vendaID)
-	return id, err
+		WHERE v.id = $2`, encargos.Data(s.agora()), vendaID)
+	return err
 }
 
 func alertar(ctx context.Context, tx pgx.Tx, vendaID int64, msg string) error {

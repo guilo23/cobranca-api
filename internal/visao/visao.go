@@ -75,9 +75,11 @@ func (v Venda) Forma() string {
 }
 
 // recebido é o que ficou de um pagamento pg: sem os juros do cartão, que são do
-// PagBank, e sem o que foi devolvido. A devolução total inclui os juros, daí o
-// mínimo de zero.
-const recebido = "greatest(pg.valor_centavos - pg.juros_centavos - pg.devolvido_centavos, 0)"
+// PagBank, e sem o que foi devolvido. A mesma devolução pode ser avisada pelo
+// PagBank e registrada pelo admin: vale a maior das duas, não a soma. A
+// devolução total inclui os juros, daí o mínimo de zero.
+const recebido = `greatest(pg.valor_centavos - pg.juros_centavos - greatest(pg.devolvido_centavos,
+	(SELECT coalesce(sum(r.valor_centavos), 0) FROM reembolsos r WHERE r.pagamento_id = pg.id)), 0)`
 
 type Servico struct {
 	pool *pgxpool.Pool
@@ -148,15 +150,20 @@ type Alerta struct {
 	Comprador string
 	Mensagem  string
 	CriadoEm  time.Time
+	// Nulos enquanto o admin não marca como resolvido.
+	ResolvidoEm  *time.Time
+	ResolvidoPor *string
 }
 
 const consultaAlertas = `SELECT a.id, a.venda_id, v.evento_id, coalesce(e.nome, ''),
-	coalesce(v.nome, ''), a.mensagem, a.criado_em
-	FROM alertas a LEFT JOIN vendas v ON v.id = a.venda_id LEFT JOIN eventos e ON e.id = v.evento_id `
+	coalesce(v.nome, ''), a.mensagem, a.criado_em, a.resolvido_em, u.nome
+	FROM alertas a LEFT JOIN usuarios u ON u.id = a.resolvido_por LEFT JOIN vendas v ON v.id = a.venda_id LEFT JOIN eventos e ON e.id = v.evento_id `
 
-// Alertas devolve os alertas mais recentes primeiro.
-func (s *Servico) Alertas(ctx context.Context, limite int) ([]Alerta, error) {
-	return listar[Alerta](ctx, s, "listar alertas", consultaAlertas+"ORDER BY a.id DESC LIMIT $1", limite)
+// Alertas devolve os alertas em aberto ou os resolvidos, os mais recentes
+// primeiro.
+func (s *Servico) Alertas(ctx context.Context, resolvidos bool, limite int) ([]Alerta, error) {
+	return listar[Alerta](ctx, s, "listar alertas",
+		consultaAlertas+"WHERE (a.resolvido_em IS NOT NULL) = $1 ORDER BY a.id DESC LIMIT $2", resolvidos, limite)
 }
 
 // listar roda a consulta e lê cada linha num T, na ordem dos campos.

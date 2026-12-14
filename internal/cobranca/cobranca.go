@@ -117,32 +117,66 @@ func travarVenda(ctx context.Context, tx pgx.Tx, vendaID int64) (venda.Status, *
 	return st, bloqueada, err
 }
 
-// NovoLink gera outro token para a 1ª parcela ainda não quitada; o anterior
-// deixa de valer. O e-mail sai como reenvio; um anterior ainda na fila é
-// cancelado.
-func (s *Servico) NovoLink(ctx context.Context, vendaID int64) (token string, err error) {
+// NovoLink gera outro token para uma parcela aberta que já tenha link; o
+// anterior deixa de valer. O e-mail sai como reenvio; um anterior ainda na fila
+// é cancelado. Parcela que ainda não tem link recebe o dela 7 dias antes do
+// vencimento (ADR 0008).
+func (s *Servico) NovoLink(ctx context.Context, vendaID int64, numero int) (token string, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		st, _, err := travarVenda(ctx, tx, vendaID)
 		if err != nil {
 			return err
 		}
-		if st != venda.AguardandoPagamento {
+		if !st.Cobravel() {
 			return venda.Recusa(fmt.Sprintf("Nada foi feito: a venda está %s.", st.Texto()))
 		}
-		token = rand.Text()
-		tag, err := tx.Exec(ctx, `UPDATE parcelas p SET link_token_hash = $2 FROM cobrancas c
-			WHERE c.id = p.cobranca_id AND c.venda_id = $1 AND p.numero = 1 AND p.quitada_em IS NULL`,
-			vendaID, hash(token))
-		if err != nil {
+		var pode bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
+			WHERE c.venda_id = $1 AND p.numero = $2 AND `+comLinkAberto+`)`, vendaID, numero).Scan(&pode); err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return venda.Recusa("A 1ª parcela já está quitada.")
+		if !pode {
+			return venda.Recusa("Nada foi feito: a parcela já está quitada ou ainda não tem link.")
 		}
-		return email.Enfileirar(ctx, tx, email.Pedido{VendaID: vendaID, Tipo: email.Pagamento, Parcela: 1,
-			Prioridade: email.PrioridadeReenvio, Token: token})
+		token, err = trocarLink(ctx, tx, vendaID, numero)
+		return err
 	})
 	return token, err
+}
+
+// comLinkAberto é a condição SQL da parcela p que pode ter o link trocado.
+const comLinkAberto = "p.quitada_em IS NULL AND p.link_token_hash IS NOT NULL"
+
+// trocarLink grava um token novo na parcela e enfileira o e-mail. Chame com a
+// venda travada.
+func trocarLink(ctx context.Context, tx pgx.Tx, vendaID int64, numero int) (string, error) {
+	token := rand.Text()
+	if _, err := tx.Exec(ctx, `UPDATE parcelas p SET link_token_hash = $3 FROM cobrancas c
+		WHERE c.id = p.cobranca_id AND c.venda_id = $1 AND p.numero = $2`, vendaID, numero, hash(token)); err != nil {
+		return "", err
+	}
+	return token, email.Enfileirar(ctx, tx, email.Pedido{VendaID: vendaID, Tipo: email.Pagamento, Parcela: numero,
+		Prioridade: email.PrioridadeReenvio, Token: token})
+}
+
+// TrocarLinks troca o link de todas as parcelas abertas que já tenham um, para
+// a correção do e-mail do comprador. Chame com a venda travada.
+func TrocarLinks(ctx context.Context, tx pgx.Tx, vendaID int64) error {
+	linhas, err := tx.Query(ctx, `SELECT p.numero FROM parcelas p JOIN cobrancas c ON c.id = p.cobranca_id
+		WHERE c.venda_id = $1 AND `+comLinkAberto+` ORDER BY p.numero`, vendaID)
+	if err != nil {
+		return err
+	}
+	numeros, err := pgx.CollectRows(linhas, pgx.RowTo[int])
+	if err != nil {
+		return err
+	}
+	for _, n := range numeros {
+		if _, err := trocarLink(ctx, tx, vendaID, n); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LiberarEntrada desfaz o bloqueio por devolução, por decisão do admin.
