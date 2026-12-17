@@ -38,6 +38,9 @@ de negócio (pergunte) e só marque a fase com os testes passando.
   `logados` abre também para a portaria, e `todos` dispensa o login.
 - Formulários POST comuns; CSRF por `http.CrossOriginProtection`. A CSP não
   permite script nem estilo inline. HTMX ainda não foi incluído.
+- Visual: cores só pelas variáveis do `estilo.css`, ícones por `@icone` e marca por
+  `@marca`. Fonte, ícones e Chart.js ficam embutidos em `static/`, com a licença.
+  Gráfico sempre com os números em HTML (ADR 0017).
 - Os `*_templ.go` gerados vão para o git.
 - Testes junto com o código, contra Postgres real (`internal/testebanco`).
   APIs externas ficam atrás de interfaces com falsos (ex.: `pagbank.Cliente`, `email.Enviador`).

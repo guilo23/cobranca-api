@@ -88,9 +88,12 @@ func TestVisaoGeralEInadimplentes(t *testing.T) {
 	a, venda := montarVenda(t, Opcoes{})
 	a.entrar(t)
 	_, corpo := a.pedir(t, "GET", "/", nil)
-	conter(t, corpo, true, "esperando aprovação", "Festa", "2 de 10 vagas ocupadas", `class="f-pendente"`, "Nenhum alerta em aberto.")
+	conter(t, corpo, true, "esperando aprovação", "Festa", "2 de 10 vagas ocupadas", `class="f-pendente"`, "Nenhum alerta em aberto.",
+		// Sem script, o cartão do gráfico fica escondido e a lista traz os números.
+		`<section class="cartao" hidden>`, `&#34;tipo&#34;:&#34;barras&#34;`, `&#34;cor&#34;:&#34;f-pendente&#34;,&#34;valores&#34;:[2]`)
 	_, corpo = a.pedir(t, "GET", "/eventos/1", nil)
-	conter(t, corpo, true, "Ocupação", "Vagas livres", "Em vendas ainda sem aprovação: R$ 200,00.")
+	conter(t, corpo, true, "Ocupação", "Vagas livres", "Em vendas ainda sem aprovação: R$ 200,00.", `&#34;tipo&#34;:&#34;rosca&#34;`,
+		`<svg class="barra"`, "20%", "/static/chartjs/chart.umd.min.js")
 	// A CSP bloqueia estilo e script inline.
 	conter(t, corpo, false, "style=", "<style", "onclick")
 

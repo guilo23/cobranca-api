@@ -1,8 +1,6 @@
 package web
 
-import (
-	"github.com/guilo23/cobranca-api/internal/ingresso"
-)
+import "github.com/guilo23/cobranca-api/internal/ingresso"
 
 // resposta é o resultado de uma leitura, busca ou check-in.
 type resposta struct {
@@ -78,14 +76,14 @@ func (r resposta) detalhe() string {
 
 templ portaria(titulo string, admin bool) {
 	@base(titulo) {
-		<header class="menu topo">
+		<header class="topo">
 			<strong>Portaria</strong>
 			<a href="/portaria">Eventos</a>
 			if admin {
 				<a href="/eventos">Painel</a>
 			}
 			<form method="post" action="/logout">
-				<button type="submit">Sair</button>
+				<button class="secundario" type="submit">Sair</button>
 			</form>
 		</header>
 		<main class="portaria">

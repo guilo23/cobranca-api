@@ -66,7 +66,7 @@ func valores(r visao.Resumo) []fatia {
 	f := func(nome, classe string, c int64) fatia {
 		return fatia{Nome: nome, Classe: classe, Texto: dinheiro.Reais(c), Valor: c}
 	}
-	return []fatia{f("Recebido", "f-pago", r.RecebidoCentavos), f("A receber", "f-livre", r.AReceberCentavos)}
+	return []fatia{f("Recebido", "f-pago", r.RecebidoCentavos), f("A receber", "f-a-receber", r.AReceberCentavos)}
 }
 
 func ocupacaoTexto(r visao.Resumo) string {
@@ -87,12 +87,16 @@ templ barra(rotulo string, fatias []fatia) {
 	</svg>
 }
 
+templ amostra(classe string) {
+	<svg class="amostra" viewBox="0 0 12 12" aria-hidden="true"><rect class={ classe } width="12" height="12" rx="3"></rect></svg>
+}
+
 // legenda traz os números, para a leitura não depender da cor.
 templ legenda(fatias []fatia) {
 	<ul class="legenda">
 		for _, f := range fatias {
 			<li>
-				<svg class="amostra" viewBox="0 0 12 12" aria-hidden="true"><rect class={ f.Classe } width="12" height="12" rx="3"></rect></svg>
+				@amostra(f.Classe)
 				{ f.Nome }
 				<strong>{ f.Texto }</strong>
 			</li>
@@ -100,31 +104,112 @@ templ legenda(fatias []fatia) {
 	</ul>
 }
 
-templ resumoDoEvento(r visao.Resumo) {
-	<section class="cartao">
-		<h2>Ocupação</h2>
-		<p>{ ocupacaoTexto(r) }</p>
-		@barra("Ingressos por status", ocupacao(r))
-		@legenda(ocupacao(r))
-	</section>
-	<section class="cartao">
-		<h2>Valores</h2>
-		@barra("Recebido e a receber", valores(r))
-		@legenda(valores(r))
-		if r.PendenteCentavos > 0 {
-			<p>Em vendas ainda sem aprovação: { dinheiro.Reais(r.PendenteCentavos) }.</p>
+// grafico é o que graficos.js lê do data-grafico para desenhar com o Chart.js.
+type grafico struct {
+	Tipo     string   `json:"tipo"` // rosca ou barras
+	Titulo   string   `json:"titulo"`
+	Dinheiro bool     `json:"dinheiro"` // valores em centavos
+	Rotulos  []string `json:"rotulos"`
+	Series   []serie  `json:"series"`
+}
+
+type serie struct {
+	Nome    string  `json:"nome"`
+	Cor     string  `json:"cor"` // variável do estilo.css
+	Valores []int64 `json:"valores"`
+}
+
+// graficoDosEventos junta as fatias de cada evento em séries, na mesma ordem.
+func graficoDosEventos(tipo, titulo string, dinheiro bool, eventos []visao.Resumo, fatias func(visao.Resumo) []fatia) grafico {
+	g := grafico{Tipo: tipo, Titulo: titulo, Dinheiro: dinheiro}
+	for _, e := range eventos {
+		g.Rotulos = append(g.Rotulos, e.Nome)
+		for i, f := range fatias(e) {
+			if i == len(g.Series) {
+				g.Series = append(g.Series, serie{Nome: f.Nome, Cor: f.Classe})
+			}
+			g.Series[i].Valores = append(g.Series[i].Valores, f.Valor)
 		}
-		<p>
-			<small>
-				Recebido: sem os juros do cartão, que ficam com o PagBank, e sem o que foi devolvido; inclui o que ficou de vendas
-				canceladas. A receber: parcelas abertas de vendas aprovadas, sem multa e juros de atraso.
-			</small>
-		</p>
+	}
+	return g
+}
+
+// porcento arredonda para baixo, para 100% só aparecer quando for tudo.
+func porcento(parte, todo int64) string {
+	if todo <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(parte*100/todo, 10) + "%"
+}
+
+// rosca mostra as partes de um todo, com a porcentagem no meio. Sem script,
+// fica a barra em SVG.
+templ rosca(g grafico, fatias []fatia, pct, rotulo string) {
+	<figure class="grafico rosca" data-grafico={ templ.JSONString(g) }>
+		if repartir(fatias) != nil {
+			<div class="tela-do-grafico">
+				@barra(g.Titulo, fatias)
+				if pct != "" {
+					<div class="centro" hidden>
+						<strong>{ pct }</strong>
+						<small>{ rotulo }</small>
+					</div>
+				}
+			</div>
+		}
+		@legenda(fatias)
+	</figure>
+}
+
+// cartaoDeBarras compara os eventos. Só aparece com script: sem ele, os mesmos
+// números estão na lista de eventos.
+templ cartaoDeBarras(titulo string, g grafico) {
+	<section class="cartao" hidden>
+		<h2>{ titulo }</h2>
+		<figure class="grafico" data-grafico={ templ.JSONString(g) }>
+			<div class="tela-do-grafico"></div>
+			<ul class="legenda">
+				for _, s := range g.Series {
+					<li>
+						@amostra(s.Cor)
+						{ s.Nome }
+					</li>
+				}
+			</ul>
+		</figure>
 	</section>
 }
 
+templ scriptDosGraficos() {
+	<script src="/static/chartjs/chart.umd.min.js" defer></script>
+	<script src="/static/graficos.js" defer></script>
+}
+
+templ resumoDoEvento(r visao.Resumo) {
+	<div class="colunas">
+		<section class="cartao">
+			<h2>Ocupação</h2>
+			<p>{ ocupacaoTexto(r) }</p>
+			@rosca(graficoDosEventos("rosca", "Ingressos por status", false, []visao.Resumo{r}, ocupacao), ocupacao(r), porcento(int64(r.Ocupados()), int64(r.Capacidade)), "ocupado")
+		</section>
+		<section class="cartao">
+			<h2>Valores</h2>
+			@rosca(graficoDosEventos("rosca", "Recebido e a receber", true, []visao.Resumo{r}, valores), valores(r), porcento(r.RecebidoCentavos, r.RecebidoCentavos+r.AReceberCentavos), "recebido")
+			if r.PendenteCentavos > 0 {
+				<p>Em vendas ainda sem aprovação: { dinheiro.Reais(r.PendenteCentavos) }.</p>
+			}
+			<p>
+				<small>
+					Recebido: sem os juros do cartão, que ficam com o PagBank, e sem o que foi devolvido; inclui o que ficou de vendas
+					canceladas. A receber: parcelas abertas de vendas aprovadas, sem multa e juros de atraso.
+				</small>
+			</p>
+		</section>
+	</div>
+}
+
 templ pendencia(n int, nome, link string) {
-	<a class="cartao numero" href={ templ.SafeURL(link) }>
+	<a class={ "cartao", "numero", templ.KV("zerado", n == 0) } href={ templ.SafeURL(link) }>
 		<strong>{ strconv.Itoa(n) }</strong>
 		<span>{ nome }</span>
 	</a>
@@ -145,24 +230,39 @@ templ paginaGeral(t telaGeral) {
 			@pendencia(t.Pendencias.Bloqueadas, "com entrada bloqueada", "/cobrancas")
 			@pendencia(t.Pendencias.Alertas, "alertas em aberto", "/alertas")
 		</div>
+		if len(t.Eventos) > 0 {
+			<div class="colunas">
+				@cartaoDeBarras("Ocupação por evento", graficoDosEventos("barras", "Ingressos por status em cada evento", false, t.Eventos, ocupacao))
+				@cartaoDeBarras("Recebido e a receber", graficoDosEventos("barras", "Recebido e a receber em cada evento", true, t.Eventos, valores))
+			</div>
+		}
 		<h2>Próximos eventos</h2>
 		if len(t.Eventos) == 0 {
 			<div class="cartao"><p>Nenhum evento publicado por vir. <a href="/eventos">Ver os eventos</a></p></div>
 		}
-		for _, e := range t.Eventos {
-			<section class="cartao">
-				<h3><a href={ templ.SafeURL(caminho(e.EventoID, "")) }>{ e.Nome }</a></h3>
-				<p>
-					if e.Data != nil {
-						{ quando(*e.Data) } ·
-					}
-					{ e.Local }
-				</p>
-				@barra("Ingressos por status de "+e.Nome, ocupacao(e))
-				<p>
-					{ ocupacaoTexto(e) } · recebido { dinheiro.Reais(e.RecebidoCentavos) } · a receber { dinheiro.Reais(e.AReceberCentavos) }
-				</p>
-			</section>
+		if len(t.Eventos) > 0 {
+			<ul class="cartao lista">
+				for _, e := range t.Eventos {
+					<li class="evento">
+						<div>
+							<h3><a href={ templ.SafeURL(caminho(e.EventoID, "")) }>{ e.Nome }</a></h3>
+							<p>
+								<small>
+									if e.Data != nil {
+										{ quando(*e.Data) } ·
+									}
+									{ e.Local }
+								</small>
+							</p>
+						</div>
+						<dl>
+							<div><dt>Ocupação</dt><dd>{ ocupacaoTexto(e) }</dd></div>
+							<div><dt>Recebido</dt><dd>{ dinheiro.Reais(e.RecebidoCentavos) }</dd></div>
+							<div><dt>A receber</dt><dd>{ dinheiro.Reais(e.AReceberCentavos) }</dd></div>
+						</dl>
+					</li>
+				}
+			</ul>
 		}
 		<h2>Alertas em aberto</h2>
 		<div class="cartao">
@@ -184,6 +284,7 @@ templ paginaGeral(t telaGeral) {
 				<p><a href="/alertas">Ver todos</a></p>
 			}
 		</div>
+		@scriptDosGraficos()
 	}
 }
 

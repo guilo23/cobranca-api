@@ -251,3 +251,41 @@ func TestFluxoDeEvento(t *testing.T) {
 		}
 	}
 }
+
+func TestMenuMarcaAPaginaAtual(t *testing.T) {
+	for _, c := range []struct{ pagina, link, quer string }{
+		{"/", "/", "page"}, {"/", "/vendas", ""}, {"/vendas", "/vendas", "page"}, {"/vendas/3/email", "/vendas", "true"},
+		{"/pagamentos/3/quitar", "/vendas", "true"}, {"/ingressos/3/desfazer", "/vendas", "true"},
+		{"/eventos/1/links", "/eventos", "true"}, {"/eventos/1", "/", ""},
+	} {
+		if got := (itemDoMenu{Link: c.link}).atual(c.pagina); got != c.quer {
+			t.Errorf("%s em %s = %q, quer %q", c.link, c.pagina, got, c.quer)
+		}
+	}
+	a := montar(t)
+	a.entrar(t)
+	_, corpo := a.pedir(t, "GET", "/eventos", nil)
+	if !strings.Contains(corpo, `href="/eventos" aria-current="page"`) || strings.Count(corpo, "aria-current") != 1 ||
+		!strings.Contains(corpo, `href="#conteudo"`) {
+		t.Errorf("menu: %s", corpo)
+	}
+}
+
+// O navegador guarda os estáticos e só baixa de novo o que mudou.
+func TestEstaticosComETag(t *testing.T) {
+	a := montar(t)
+	for _, arquivo := range []string{"estilo.css", "graficos.js", "chartjs/chart.umd.min.js", "lucide/icones.svg", "geist/geist-latin-wght-normal.woff2"} {
+		resp, _ := a.pedir(t, "GET", "/static/"+arquivo, nil)
+		etag := resp.Header.Get("ETag")
+		if resp.StatusCode != http.StatusOK || etag == "" {
+			t.Fatalf("%s: %d, ETag %q", arquivo, resp.StatusCode, etag)
+		}
+		req := httptest.NewRequest("GET", "/static/"+arquivo, nil)
+		req.Header.Set("If-None-Match", etag)
+		w := httptest.NewRecorder()
+		a.srv.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusNotModified {
+			t.Errorf("%s com ETag: %d", arquivo, w.Code)
+		}
+	}
+}

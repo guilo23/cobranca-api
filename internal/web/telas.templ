@@ -2,6 +2,7 @@ package web
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/guilo23/cobranca-api/internal/dinheiro"
@@ -50,13 +51,65 @@ func ingressosTexto(n int) string {
 	return strconv.Itoa(n) + " ingressos"
 }
 
+// nomeDoSistema aparece no título das páginas e ao lado do símbolo.
+const nomeDoSistema = "Cobrança"
+
+// marca é o símbolo e o nome. Para trocar a marca: aqui, nomeDoSistema e o
+// primeiro bloco do estilo.css.
+templ marca() {
+	<div class="marca">
+		<span class="simbolo">
+			@icone("ticket")
+		</span>
+		{ nomeDoSistema }
+	</div>
+}
+
+// icone desenha um símbolo de static/lucide/icones.svg, só como enfeite: o
+// texto ao lado é que dá o nome.
+templ icone(nome string) {
+	<svg class="icone" aria-hidden="true"><use href={ "/static/lucide/icones.svg#" + nome }></use></svg>
+}
+
+type itemDoMenu struct{ Nome, Link, Icone string }
+
+type grupoDoMenu struct {
+	Nome  string
+	Itens []itemDoMenu
+}
+
+var menu = []grupoDoMenu{
+	{"Resumo", []itemDoMenu{{"Visão geral", "/", "layout-dashboard"}, {"Alertas", "/alertas", "bell"}}},
+	{"Vendas", []itemDoMenu{{"Vendas", "/vendas", "receipt-text"}, {"Aprovações", "/aprovacoes", "clipboard-check"},
+		{"Cobranças", "/cobrancas", "hand-coins"}, {"Inadimplentes", "/inadimplentes", "triangle-alert"}}},
+	{"Operação", []itemDoMenu{{"Eventos", "/eventos", "calendar-days"}, {"Portaria", "/portaria", "scan-line"}}},
+}
+
+// atual é o aria-current do item: "page" na própria página, "true" nas páginas
+// internas da seção e vazio nas outras.
+func (i itemDoMenu) atual(pagina string) string {
+	if pagina == i.Link {
+		return "page"
+	}
+	secao, _, _ := strings.Cut(strings.TrimPrefix(pagina, "/"), "/")
+	if secao == "pagamentos" || secao == "ingressos" {
+		secao = "vendas"
+	}
+	if "/"+secao == i.Link && secao != "" {
+		return "true"
+	}
+	return ""
+}
+
 templ base(titulo string) {
 	<!DOCTYPE html>
 	<html lang="pt-BR">
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<title>{ titulo } · Cobrança</title>
+			<title>{ titulo } · { nomeDoSistema }</title>
+			<meta name="color-scheme" content="dark"/>
+			<link rel="preload" href="/static/geist/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin/>
 			<link rel="stylesheet" href="/static/estilo.css"/>
 		</head>
 		<body>
@@ -67,22 +120,43 @@ templ base(titulo string) {
 
 templ painel(titulo string) {
 	@base(titulo) {
+		<a class="pular" href="#conteudo">Pular para o conteúdo</a>
 		<div class="painel">
-			<nav class="menu">
-				<strong>Cobrança</strong>
-				<a href="/">Visão geral</a>
-				<a href="/eventos">Eventos</a>
-				<a href="/vendas">Vendas</a>
-				<a href="/aprovacoes">Aprovações</a>
-				<a href="/cobrancas">Cobranças</a>
-				<a href="/inadimplentes">Inadimplentes</a>
-				<a href="/alertas">Alertas</a>
-				<a href="/portaria">Portaria</a>
-				<form method="post" action="/logout">
-					<button type="submit">Sair</button>
+			<header class="topo abrir-menu">
+				@marca()
+				<button class="secundario" type="button" popovertarget="menu">
+					@icone("menu")
+					Menu
+				</button>
+			</header>
+			<nav class="menu" id="menu" popover aria-label="Principal">
+				@marca()
+				for _, g := range menu {
+					<div>
+						<p class="grupo">{ g.Nome }</p>
+						<ul>
+							for _, i := range g.Itens {
+								<li>
+									<a
+										href={ templ.SafeURL(i.Link) }
+										if a := i.atual(paginaDe(ctx)); a != "" {
+											aria-current={ a }
+										}
+									>
+										@icone(i.Icone)
+										{ i.Nome }
+									</a>
+								</li>
+							}
+						</ul>
+					</div>
+				}
+				<form class="usuario" method="post" action="/logout">
+					<span>{ usuarioDoContexto(ctx).Nome }</span>
+					<button class="secundario" type="submit">Sair</button>
 				</form>
 			</nav>
-			<main>
+			<main id="conteudo" tabindex="-1">
 				<h1>{ titulo }</h1>
 				{ children... }
 			</main>
@@ -94,6 +168,7 @@ templ painel(titulo string) {
 templ paginaLogin(email, erro string) {
 	@base("Entrar") {
 		<main class="login">
+			@marca()
 			<form class="cartao" method="post" action="/login">
 				<h1>Entrar</h1>
 				if erro != "" {
@@ -228,9 +303,9 @@ templ paginaEvento(e evento.Evento, resumo visao.Resumo, pdfsAntigos int, rc rec
 				} else {
 					<span class="botao desabilitado" aria-disabled="true">Novo link de compra</span>
 				}
-				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/links")) }>Histórico de links</a>
-				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/editar")) }>Editar evento</a>
-				<a class="botao" href={ templ.SafeURL(caminho(e.ID, "/lista-da-portaria")) }>Lista da portaria (PDF)</a>
+				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/links")) }>Histórico de links</a>
+				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/editar")) }>Editar evento</a>
+				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/lista-da-portaria")) }>Lista da portaria (PDF)</a>
 				if e.Status == evento.Publicado {
 					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/rascunho")) }>
 						<button class="secundario" type="submit">Voltar para rascunho</button>
@@ -246,6 +321,7 @@ templ paginaEvento(e evento.Evento, resumo visao.Resumo, pdfsAntigos int, rc rec
 			}
 		</section>
 		@resumoDoEvento(resumo)
+		@scriptDosGraficos()
 	}
 }
 

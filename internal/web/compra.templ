@@ -35,7 +35,6 @@ func limiteTexto(e evento.Evento) string {
 }
 
 // ---------- Formulário de compra (público) ----------
-
 templ erroDaCompra(campo string, erros compra.Erros) {
 	if erros[campo] != "" {
 		<span class="erro">{ erros[campo] }</span>
@@ -381,7 +380,7 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 			<div class="acoes">
 				<button type="submit">Filtrar</button>
 				<a href="/vendas">Limpar</a>
-				<a class="botao" href={ templ.SafeURL("/vendas.csv?" + consulta) }>Exportar CSV</a>
+				<a class="botao secundario" href={ templ.SafeURL("/vendas.csv?" + consulta) }>Exportar CSV</a>
 			</div>
 		</form>
 		<div class="cartao">
@@ -408,7 +407,7 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 									<small>{ cpfBR(v.CPF) } · { v.Email } · { v.Telefone }</small>
 									if v.PodeGerarExtras() {
 										<form class="linha" method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/link-de-extras")) }>
-											<button type="submit">Link de extras</button>
+											<button class="secundario" type="submit">Link de extras</button>
 											<label><input type="checkbox" name="dias_iniciais" value="sim"/> <small>dias 1 a 4</small></label>
 										</form>
 									}
@@ -452,7 +451,6 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 }
 
 // ---------- Alertas ----------
-
 templ paginaAlertas(alertas []visao.Alerta, resolvidos bool, fila email.Situacao, agora time.Time, rc recados) {
 	@painel("Alertas") {
 		@mostrarRecados(rc)

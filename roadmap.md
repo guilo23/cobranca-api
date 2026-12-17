@@ -136,11 +136,11 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 
 ## Telas
 Painel: login, visão geral, eventos (lista, novo com pacote e extra, detalhe com resumo de ocupação, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
-- Detalhe do evento: dados do evento só para leitura, status (publicar ou voltar para rascunho) e botões "Novo link de compra" (só publicado), "Histórico de links" e "Editar evento", cada um numa página própria. Abaixo, o resumo do evento, com os gráficos desenhados no servidor, sem script.
+- Detalhe do evento: dados do evento só para leitura, status (publicar ou voltar para rascunho) e botões "Novo link de compra" (só publicado), "Histórico de links" e "Editar evento", cada um numa página própria. Abaixo, o resumo do evento, com gráficos do Chart.js; sem script, uma barra desenhada no servidor e os mesmos números (ADR 0017).
 - Novo link de compra: gerar com apelido e, opcionalmente, "permitir dias 1 a 4"; o link gerado aparece na mesma página, pronto para copiar.
 - Histórico de links: links de compra e de extras com situação (aberto, usado com a venda, expirado, revogado) e a última recusa; copiar e revogar os abertos.
 - Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, tipo (pacote ou extras), ingressos, total, método, status, pago e em aberto; botão "Link de extras" ao lado do comprador com pacote ativo e 1º pagamento feito; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
-- Visão geral: página inicial do admin, com o que espera uma ação (aprovações, vendas sem titulares, sem o 1º pagamento, inadimplentes e com entrada bloqueada), os próximos eventos com ocupação e valores, e os alertas em aberto.
+- Visão geral: página inicial do admin, com o que espera uma ação (aprovações, vendas sem titulares, sem o 1º pagamento, inadimplentes e com entrada bloqueada), os próximos eventos com ocupação e valores (gráficos comparando os eventos e a lista com os números), e os alertas em aberto.
 - Detalhe da venda: comprador, titulares e ingressos, check-ins desfeitos com o motivo, parcelas (vencimento, valor, situação), pagamentos (com os juros do cartão à parte), vendas de extras do pacote, e-mails, alertas e as ações da venda num só lugar. Mostra só as ações que valem no status atual; a ação feita ali volta para ali.
 - Resumo do evento: capacidade, ingressos por status (pendentes, aguardando, parcelando, inadimplentes, pagos), vagas livres, valor recebido e a receber.
   - Recebido: sem os juros do cartão, que ficam com o PagBank, e sem o devolvido; inclui o que ficou de vendas canceladas.
@@ -148,7 +148,7 @@ Painel: login, visão geral, eventos (lista, novo com pacote e extra, detalhe co
 - Alertas: os em aberto e, à parte, os resolvidos. "Marcar como resolvido" guarda quem e quando; nenhuma ação resolve um alerta sozinha.
 - Inadimplentes: vendas com parcela em atraso, calculado na hora, da mais atrasada para a menos: parcela mais antiga, dias de atraso, valor devido hoje com multa e juros, e a data do cancelamento automático.
 Comprador: formulário de compra, formulário de extras, formulário dos titulares, página do link de pagamento. Portaria: leitor de QR, busca por CPF.
-Visual: menu lateral escuro, azul de destaque (#0a5fe0), fundo claro, cartões brancos.
+Visual: só tema escuro, com menu lateral, cartões de borda fina e uma única cor de destaque (amarelo, provisório) para a ação principal e o item atual. A marca do cliente entra depois: nome e símbolo em `marca()` (`telas.templ`), cores e fonte no primeiro bloco do `estilo.css`. No celular, o menu abre por um botão.
 
 ## Tabelas
 usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos, reembolsos, ingressos, webhooks_recebidos, emails, fila_de_email, links_de_compra (inclui os links de extras), alertas
@@ -181,6 +181,14 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 - [x] 8. Portaria. Testes: perfil de portaria sem acesso ao painel; segundo uso e check-ins simultâneos recusados; atraso bloqueia só a própria venda, pagamento libera.
 - [x] 9a. Consultas: visão geral, detalhe da venda, resumo do evento e inadimplentes. Testes: ocupação e valores por status; juros do cartão e devolução fora do recebido; valor devido e data do cancelamento; atraso aparece sem esperar o agendador; cada status mostra só as ações que valem.
 - [x] 9b. Ações: registrar reembolso, corrigir o e-mail do comprador, quitar perdoando a diferença (ADR 0002), novo link de qualquer parcela aberta e marcar alerta como resolvido. Testes: reembolsos simultâneos não passam do valor pago; reembolso registrado antes do aviso não bloqueia; quitar conta da data do pagamento; correção do e-mail troca links e QRs não usados do pacote e dos extras, e de mais nenhuma venda. Validação manual no sandbox e em celular real.
+
+### Fase 10: repaginação do front
+Segue os guias da Modern Web Guidance, do Chrome (https://github.com/GoogleChrome/modern-web-guidance, commit `f86bda7`). Não muda regra de negócio, rota, e-mail, PDF nem a CSP, e o que funciona sem JavaScript continua assim.
+
+- [x] 10a. Base: cores, fonte, campos, botões, selos, avisos, foco visível, menu novo com a página atual, gráficos com o Chart.js na visão geral e no resumo do evento. Testes: menu marca a seção certa; gráfico com os dados do evento e reserva sem script; estáticos com ETag. Validação: aprovação do visual pelo usuário.
+- [ ] 10b. Comprador: compra, extras, titulares, pagamento Pix (com botão de copiar) e páginas de aviso, primeiro para o celular; erros ligados aos campos para leitores de tela.
+- [ ] 10c. Painel: vendas, detalhe da venda, aprovações, cobranças, inadimplentes, alertas, eventos e formulários; no celular, tabelas viram cartões com as ações à vista; cabeçalhos de tabela identificados.
+- [ ] 10d. Portaria e revisão: leitura do QR com resultado grande, inclusive ao sol; teste em celular real e só com o teclado.
 
 ## Lançamento
 

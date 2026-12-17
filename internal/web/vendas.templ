@@ -193,6 +193,7 @@ templ paginaCancelar(v aprovacao.Resumo) {
 templ publica(titulo string) {
 	@base(titulo) {
 		<main class="publico">
+			@marca()
 			{ children... }
 		</main>
 	}

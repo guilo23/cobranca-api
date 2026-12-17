@@ -3,11 +3,16 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/a-h/templ"
@@ -122,7 +127,7 @@ type rota struct {
 // do soAdmin.
 func (s *Servidor) rotas() []rota {
 	return []rota{
-		{"GET /static/", todos, http.FileServerFS(estaticos).ServeHTTP},
+		{"GET /static/", todos, servirEstaticos},
 		{"GET /saude", todos, s.saude},
 		{"GET /login", todos, s.telaLogin},
 		{"POST /login", todos, s.entrar},
@@ -212,12 +217,52 @@ func cabecalhos(prox http.Handler) http.Handler {
 	})
 }
 
+// servirEstaticos manda o resumo do arquivo como ETag: os embutidos não têm
+// data, e sem ele o navegador baixaria a fonte e o CSS de novo a cada página.
+func servirEstaticos(w http.ResponseWriter, r *http.Request) {
+	if etag, ok := etags()[strings.TrimPrefix(r.URL.Path, "/")]; ok {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "no-cache") // guarda, mas confere antes de usar
+	}
+	http.FileServerFS(estaticos).ServeHTTP(w, r)
+}
+
+var etags = sync.OnceValue(func() map[string]string {
+	m := map[string]string{}
+	err := fs.WalkDir(estaticos, "static", func(nome string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := estaticos.ReadFile(nome)
+		m[nome] = fmt.Sprintf(`"%x"`, sha256.Sum256(b))
+		return err
+	})
+	if err != nil {
+		panic(err) // os arquivos estão no binário
+	}
+	return m
+})
+
 type chaveDoContexto struct{}
 
+// quemPede é o que exigirLogin guarda para os handlers e para o menu.
+type quemPede struct {
+	usuario auth.Usuario
+	pagina  string
+}
+
 // usuarioDe devolve quem fez a requisição. Só existe depois de exigirLogin.
-func usuarioDe(r *http.Request) auth.Usuario {
-	us, _ := r.Context().Value(chaveDoContexto{}).(auth.Usuario)
-	return us
+func usuarioDe(r *http.Request) auth.Usuario { return usuarioDoContexto(r.Context()) }
+
+func usuarioDoContexto(ctx context.Context) auth.Usuario {
+	q, _ := ctx.Value(chaveDoContexto{}).(quemPede)
+	return q.usuario
+}
+
+// paginaDe devolve o caminho pedido, para o menu marcar a página atual.
+func paginaDe(ctx context.Context) string {
+	q, _ := ctx.Value(chaveDoContexto{}).(quemPede)
+	return q.pagina
 }
 
 // exigirLogin lê o usuário no banco a cada requisição: papel novo, senha
@@ -248,7 +293,7 @@ func (s *Servidor) exigirLogin(a acesso, prox http.Handler) http.Handler {
 			render(w, r, http.StatusForbidden, paginaSemAcesso())
 			return
 		}
-		prox.ServeHTTP(w, r.WithContext(context.WithValue(ctx, chaveDoContexto{}, us)))
+		prox.ServeHTTP(w, r.WithContext(context.WithValue(ctx, chaveDoContexto{}, quemPede{us, r.URL.Path})))
 	})
 }
 
