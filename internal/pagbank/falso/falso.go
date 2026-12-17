@@ -24,6 +24,8 @@ type PagBank struct {
 	AntesDeCriar func()
 	// Juros do parcelamento que o comprador paga no próximo Checkout.
 	JurosCartao int64
+	// Se preenchido, a criação de pedidos (Pix e Checkout) é recusada com ele.
+	Recusar pagbank.Erro
 	// Se verdadeiro, as consultas de pedido ficam sem resposta.
 	ForaDoAr bool
 	// Chamadas de criação de pedido Pix e de Checkout.
@@ -52,6 +54,9 @@ func (f *PagBank) comecar(ctx context.Context) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %v", pagbank.ErrSemResposta, err)
+	}
+	if f.Recusar != "" {
+		return f.Recusar
 	}
 	return nil
 }

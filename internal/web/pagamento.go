@@ -20,6 +20,9 @@ func (s *Servidor) telaPagar(w http.ResponseWriter, r *http.Request) {
 		render(w, r, http.StatusNotFound, paginaPagamentoInvalido())
 	case errors.Is(err, cobranca.ErrIndisponivel):
 		render(w, r, http.StatusServiceUnavailable, paginaPagamentoIndisponivel())
+	case errors.Is(err, cobranca.ErrRecusado):
+		// O motivo vai para o alerta do painel, não para o comprador.
+		render(w, r, http.StatusBadGateway, paginaPagamentoRecusado())
 	case err != nil:
 		slog.Error("link de pagamento", "erro", err)
 		render(w, r, http.StatusBadGateway, paginaPagamentoIndisponivel())

@@ -309,6 +309,14 @@ templ paginaPagamentoInvalido() {
 	}
 }
 
+// paginaPagamentoRecusado: tentar de novo não resolve, e o painel já tem o
+// alerta com o motivo.
+templ paginaPagamentoRecusado() {
+	@paginaDeAviso("Pagamento indisponível", "Não foi possível gerar o pagamento", tomFalha) {
+		<p>Já avisamos quem atende você, que vai entrar em contato para resolver.</p>
+	}
+}
+
 templ paginaPagamentoIndisponivel() {
 	@paginaDeAviso("Pagamento indisponível", "Pagamento indisponível no momento", tomAtencao) {
 		<p>Não foi possível gerar o pagamento agora. Tente de novo em alguns minutos.</p>

@@ -571,3 +571,65 @@ func TestWebhookEConsultaSimultaneosRegistramUmPagamento(t *testing.T) {
 		t.Fatalf("pagamentos = %s", got)
 	}
 }
+
+func TestRecusaDoPagBankAlertaUmaVezPorVenda(t *testing.T) {
+	a := montar(t)
+	ctx := context.Background()
+	vendaID, token := a.venda("pix", 1, 1)
+	a.pb.Recusar = pagbank.Erro("O PagBank recusou a operação (HTTP 400): o e-mail do comprador não pode ser o mesmo da conta PagBank.")
+	tentar := func(token string) {
+		t.Helper()
+		if _, err := a.svc.Pagar(ctx, token); !errors.Is(err, cobranca.ErrRecusado) || !errors.Is(err, a.pb.Recusar) {
+			t.Fatalf("erro = %v", err)
+		}
+	}
+	abertos := func(vendaID int64) string {
+		return a.texto(`SELECT count(*)::text FROM alertas WHERE venda_id = $1 AND tipo = 'pagbank_recusou' AND resolvido_em IS NULL`, vendaID)
+	}
+
+	// O comprador recarrega a página: um só alerta, com o motivo.
+	tentar(token)
+	tentar(token)
+	if abertos(vendaID) != "1" || !strings.Contains(a.alertas(), "parcela 1 de 1. O PagBank recusou a operação (HTTP 400): o e-mail do comprador") {
+		t.Fatalf("alertas: %s", a.alertas())
+	}
+	if a.texto("SELECT count(*)::text FROM pedidos_pagbank WHERE falha IS NOT NULL") != "2" {
+		t.Error("tentativa recusada sem o registro da falha")
+	}
+
+	// Outra venda, no cartão, tem o próprio alerta.
+	outra, tokenCartao := a.venda("cartao", 1, 1)
+	tentar(tokenCartao)
+	if abertos(outra) != "1" {
+		t.Error("recusa no cartão sem alerta")
+	}
+
+	// Resolvido o alerta, uma nova recusa volta a avisar.
+	var usuario int64
+	if err := a.pool.QueryRow(ctx, "INSERT INTO usuarios (email, nome, senha_hash, papel) VALUES ('a@x.com', 'Ana', 'x', 'admin') RETURNING id").Scan(&usuario); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pool.Exec(ctx, "UPDATE alertas SET resolvido_em = now(), resolvido_por = $1 WHERE venda_id = $2", usuario, vendaID); err != nil {
+		t.Fatal(err)
+	}
+	tentar(token)
+	if abertos(vendaID) != "1" || a.texto("SELECT count(*)::text FROM alertas WHERE venda_id = $1", vendaID) != "2" {
+		t.Fatal("nova recusa depois de resolvido não alertou")
+	}
+
+	// Sem resposta não é recusa: só o log, sem alerta.
+	a.pb.Recusar = ""
+	semResposta, tokenSem := a.venda("pix", 1, 1)
+	a.pb.PerderResposta = true
+	if _, err := a.svc.Pagar(ctx, tokenSem); err == nil || errors.Is(err, cobranca.ErrRecusado) {
+		t.Fatalf("sem resposta: %v", err)
+	}
+	if abertos(semResposta) != "0" {
+		t.Error("falta de resposta gerou alerta")
+	}
+
+	// Corrigida a causa, o mesmo link gera o Pix.
+	if d := a.pagar(token); d.QRTexto == "" {
+		t.Fatal("sem QR depois de corrigida a causa")
+	}
+}

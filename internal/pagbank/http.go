@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/guilo23/cobranca-api/internal/evento"
@@ -70,7 +71,7 @@ func (c *HTTP) chamar(ctx context.Context, metodo, caminho string, corpo, respos
 	}
 	if resp.StatusCode >= 300 {
 		slog.Warn("PagBank recusou", "caminho", caminho, "status", resp.StatusCode, "corpo", string(b))
-		return Erro(fmt.Sprintf("O PagBank recusou a operação (HTTP %d).", resp.StatusCode))
+		return Erro(fmt.Sprintf("O PagBank recusou a operação (HTTP %d)%s.", resp.StatusCode, motivoDaRecusa(b)))
 	}
 	if r, ok := resposta.(*[]byte); ok {
 		*r = b
@@ -197,4 +198,42 @@ func (c *HTTP) CriarCheckout(ctx context.Context, n NovoCheckout) (Checkout, err
 
 func (c *HTTP) InativarCheckout(ctx context.Context, id string) error {
 	return c.chamar(ctx, http.MethodPost, "/checkouts/"+url.PathEscape(id)+"/inactivate", nil, nil)
+}
+
+// motivosConhecidos traduz as recusas que dependem de quem opera o painel.
+var motivosConhecidos = map[string]string{
+	"40002 customer.email": "o e-mail do comprador não pode ser o mesmo da conta PagBank",
+}
+
+// motivoDaRecusa resume o corpo de erro do PagBank (error_messages) como
+// ": motivo; motivo", para o painel; vazio se o corpo não seguir o formato.
+func motivoDaRecusa(corpo []byte) string {
+	var r struct {
+		Erros []struct {
+			Codigo    string `json:"code"`
+			Descricao string `json:"description"`
+			Parametro string `json:"parameter_name"`
+		} `json:"error_messages"`
+	}
+	if json.Unmarshal(corpo, &r) != nil {
+		return ""
+	}
+	var motivos []string
+	for _, e := range r.Erros {
+		if m, ok := motivosConhecidos[e.Codigo+" "+e.Parametro]; ok {
+			motivos = append(motivos, m)
+			continue
+		}
+		m := strings.TrimSpace(strings.TrimSuffix(e.Descricao, "."))
+		if e.Parametro != "" {
+			m = e.Parametro + ": " + m
+		}
+		if m = strings.TrimSpace(strings.Trim(m, ":")); m != "" {
+			motivos = append(motivos, m)
+		}
+	}
+	if len(motivos) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(motivos, "; ")
 }

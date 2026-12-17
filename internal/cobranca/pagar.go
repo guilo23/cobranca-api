@@ -208,8 +208,14 @@ func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcel
 	semCancelar := context.WithoutCancel(ctx)
 	falhou := func(errPB error) (error, error) {
 		slog.Warn("criar no PagBank", "pedido", pedidoID, "erro", errPB)
-		_, err := tx.Exec(semCancelar, "UPDATE pedidos_pagbank SET falha = $2 WHERE id = $1", pedidoID, errPB.Error())
-		return errPB, err
+		if _, err := tx.Exec(semCancelar, "UPDATE pedidos_pagbank SET falha = $2 WHERE id = $1", pedidoID, errPB.Error()); err != nil {
+			return errPB, err
+		}
+		recusa, ok := errors.AsType[pagbank.Erro](errPB)
+		if !ok {
+			return errPB, nil
+		}
+		return fmt.Errorf("%w: %w", ErrRecusado, errPB), alertarRecusa(semCancelar, tx, p, recusa)
 	}
 	if tipo == "pix" {
 		ped, err := s.pb.CriarPedidoPix(semCancelar, pagbank.NovoPix{ReferenceID: ref, Descricao: descricao,
@@ -236,6 +242,20 @@ func (s *Servico) criarNoPagBank(ctx context.Context, tx pgx.Tx, p dadosDaParcel
 	_, err = tx.Exec(semCancelar, "UPDATE pedidos_pagbank SET pagbank_id = $2, link_checkout = $3 WHERE id = $1",
 		pedidoID, ch.ID, ch.LinkPagamento)
 	return nil, err
+}
+
+// alertaRecusa é o tipo do alerta de recusa do PagBank: um em aberto por venda.
+const alertaRecusa = "pagbank_recusou"
+
+// alertarRecusa avisa o painel de que o comprador não consegue pagar. Enquanto
+// o alerta estiver em aberto, novas recusas da mesma venda não o repetem.
+func alertarRecusa(ctx context.Context, tx pgx.Tx, p dadosDaParcela, recusa pagbank.Erro) error {
+	msg := fmt.Sprintf("O comprador não conseguiu pagar a parcela %d de %d. %s Corrija o que for preciso na venda "+
+		"(por exemplo, Corrigir e-mail reenvia o link) e avise o comprador.", p.numero, p.total, recusa.Error())
+	_, err := tx.Exec(ctx, `INSERT INTO alertas (venda_id, mensagem, tipo) VALUES ($1, $2, $3)
+		ON CONFLICT (venda_id, tipo) WHERE resolvido_em IS NULL AND tipo IS NOT NULL DO NOTHING`,
+		p.vendaID, msg, alertaRecusa)
+	return err
 }
 
 // QRTexto devolve o copia e cola válido do link, sem criar nada; serve à

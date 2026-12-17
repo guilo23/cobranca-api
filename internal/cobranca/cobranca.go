@@ -30,6 +30,9 @@ var (
 	ErrLinkInvalido = errors.New("link de pagamento inválido")
 	// ErrIndisponivel: o PagBank não está configurado.
 	ErrIndisponivel = errors.New("pagamento indisponível")
+	// ErrRecusado: o PagBank recusou criar o pagamento; tentar de novo não
+	// resolve, e o painel recebe um alerta.
+	ErrRecusado = errors.New("o PagBank recusou o pagamento")
 )
 
 type Servico struct {

@@ -128,3 +128,23 @@ func TestCartaoRedirecionaParaOCheckout(t *testing.T) {
 		t.Fatalf("inativados = %v", pb.Inativados)
 	}
 }
+
+func TestRecusaDoPagBankAvisaCompradorEPainel(t *testing.T) {
+	pb := falso.Novo()
+	pb.Recusar = "O PagBank recusou a operação (HTTP 400): o e-mail do comprador não pode ser o mesmo da conta PagBank."
+	a, venda := montarVenda(t, Opcoes{MostrarLinks: true, PagBank: pb})
+	a.entrar(t)
+	formulario := a.aprovar(t, venda)
+	comprador := ambiente{url: a.url, cliente: &http.Client{}}
+	_, corpo := comprador.pedir(t, "POST", formulario, url.Values{"nome": {"Bruno"}, "cpf": {"11144477735"}})
+	link := linkDePagamento.FindStringSubmatch(corpo)[1]
+
+	resp, corpo := comprador.pedir(t, "GET", link, nil)
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(corpo, "Não foi possível gerar o pagamento") ||
+		!strings.Contains(corpo, "Já avisamos quem atende você") || strings.Contains(corpo, "e-mail do comprador") {
+		t.Fatalf("página do comprador: %d", resp.StatusCode)
+	}
+	if _, corpo = a.pedir(t, "GET", "/alertas", nil); !strings.Contains(corpo, "o e-mail do comprador não pode ser o mesmo da conta PagBank") {
+		t.Fatal("alerta fora do painel")
+	}
+}
