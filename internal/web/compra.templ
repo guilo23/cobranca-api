@@ -36,14 +36,50 @@ func limiteTexto(e evento.Evento) string {
 
 // ---------- Formulário de compra (público) ----------
 templ erroDaCompra(campo string, erros compra.Erros) {
+	@erroLigado(campo, erros)
+}
+
+// erroLigado é a mensagem ao lado do campo; o campo aponta para ela (ligar).
+templ erroLigado(campo string, erros map[string]string) {
 	if erros[campo] != "" {
-		<span class="erro">{ erros[campo] }</span>
+		<span class="erro" id={ idDoErro(campo) }>
+			@icone("circle-alert")
+			{ erros[campo] }
+		</span>
 	}
 }
 
-templ opcaoForma(valor compra.Forma, rotulo string, atual compra.Forma) {
+// resumoDeErros abre o formulário recusado, com o foco nele: diz o que houve
+// e leva a cada campo com erro.
+templ resumoDeErros(geral string, itens []itemDeErro) {
+	if geral != "" || len(itens) > 0 {
+		<div class="alerta resumo" id="erros" role="alert" tabindex="-1" autofocus>
+			<p class="titulo">
+				@icone("circle-alert")
+				Não foi possível enviar.
+			</p>
+			if geral != "" {
+				<p>{ geral }</p>
+			}
+			if len(itens) > 0 {
+				<ul>
+					for _, i := range itens {
+						<li><a href={ templ.SafeURL("#" + idDoCampo(i.Campo)) }>{ i.Texto }</a></li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+// opcaoForma: a primeira opção leva o id do grupo, alvo do resumo de erros.
+templ opcaoForma(valor compra.Forma, rotulo string, atual compra.Forma, primeira bool) {
 	<label class="opcao">
-		<input type="radio" name="forma" value={ string(valor) } checked?={ atual == valor } required/>
+		if primeira {
+			<input type="radio" name="forma" value={ string(valor) } checked?={ atual == valor } required id={ idDoCampo("forma") }/>
+		} else {
+			<input type="radio" name="forma" value={ string(valor) } checked?={ atual == valor } required/>
+		}
 		{ rotulo }
 	</label>
 }
@@ -71,35 +107,31 @@ templ cabecalhoDaCompra(t telaDeCompra) {
 	}
 }
 
-templ errosDaCompra(erros compra.Erros) {
-	if erros["geral"] != "" {
-		<p class="erro alerta" role="alert">{ erros["geral"] }</p>
-	} else if len(erros) > 0 {
-		<p class="erro alerta" role="alert">Não foi possível enviar. Confira os campos marcados.</p>
-	}
+templ errosDaCompra(t telaDeCompra) {
+	@resumoDeErros(t.Erros["geral"], t.errosEmOrdem())
 }
 
 templ campoExtras(t telaDeCompra) {
 	<label>
 		Quantidade de ingressos extras
-		<input type="number" name="extras" value={ t.Form.Extras } min="1" max={ limiteTexto(t.Evento) }/>
-		<small>{ reaisOuTraco(t.Evento.PrecoExtraCentavos) } cada, até { limiteTexto(t.Evento) } por comprador, somando todas as compras neste evento.</small>
+		<input type="number" name="extras" value={ t.Form.Extras } min="1" max={ limiteTexto(t.Evento) } inputmode="numeric" { ligar("extras", "ajuda-extras", t.Erros)... }/>
+		<small id="ajuda-extras">{ reaisOuTraco(t.Evento.PrecoExtraCentavos) } cada, até { limiteTexto(t.Evento) } por comprador, somando todas as compras neste evento.</small>
 		@erroDaCompra("extras", t.Erros)
 	</label>
 }
 
 templ camposDePagamento(t telaDeCompra) {
-	<fieldset>
+	<fieldset class="escolhas" { descrito("forma", t.Erros)... }>
 		<legend>Forma de pagamento</legend>
-		@opcaoForma(compra.Cartao, "Cartão de crédito", t.Form.Forma)
-		@opcaoForma(compra.PixAVista, "Pix à vista", t.Form.Forma)
-		@opcaoForma(compra.PixParcelado, "Pix parcelado", t.Form.Forma)
+		@opcaoForma(compra.Cartao, "Cartão de crédito", t.Form.Forma, true)
+		@opcaoForma(compra.PixAVista, "Pix à vista", t.Form.Forma, false)
+		@opcaoForma(compra.PixParcelado, "Pix parcelado", t.Form.Forma, false)
 		@erroDaCompra("forma", t.Erros)
 		<p class="so-cartao"><small>No cartão, você escolhe as parcelas na página de pagamento, depois da aprovação.</small></p>
 		<div class="parcelado">
 			<label>
 				Número de parcelas
-				<select name="parcelas">
+				<select name="parcelas" { ligar("parcelas", "", t.Erros)... }>
 					for n := 2; n <= 12; n++ {
 						<option value={ strconv.Itoa(n) } selected?={ t.Form.Parcelas == strconv.Itoa(n) }>{ strconv.Itoa(n) }x</option>
 					}
@@ -108,13 +140,13 @@ templ camposDePagamento(t telaDeCompra) {
 			</label>
 			<label>
 				Dia de pagamento das parcelas
-				<select name="dia_pagamento">
+				<select name="dia_pagamento" { ligar("dia_pagamento", "ajuda-dia", t.Erros)... }>
 					<option value="">Escolha</option>
 					for d := t.DiaMinimo; d <= 31; d++ {
 						<option value={ strconv.Itoa(d) } selected?={ t.Form.DiaPagamento == strconv.Itoa(d) }>{ strconv.Itoa(d) }</option>
 					}
 				</select>
-				<small>A 1ª parcela é paga logo após o envio dos titulares; as demais vencem nesse dia, a partir do mês seguinte ao do 1º pagamento (ou do outro, se a 2ª ficasse a menos de 15 dias dele). Nos dias 29 a 31, em meses mais curtos, vale o último dia do mês.</small>
+				<small id="ajuda-dia">A 1ª parcela é paga logo após o envio dos titulares; as demais vencem nesse dia, a partir do mês seguinte ao do 1º pagamento (ou do outro, se a 2ª ficasse a menos de 15 dias dele). Nos dias 29 a 31, em meses mais curtos, vale o último dia do mês.</small>
 				@erroDaCompra("dia_pagamento", t.Erros)
 			</label>
 		</div>
@@ -130,32 +162,34 @@ templ paginaCompra(t telaDeCompra) {
 			@cabecalhoDaCompra(t)
 			if t.Extras {
 				<p>Olá, { t.Comprador }. Aqui você compra ingressos extras para este evento, além do seu pacote.</p>
-				@errosDaCompra(t.Erros)
+				@errosDaCompra(t)
 				@campoExtras(t)
 			} else {
-				<p>
-					Pacote: <strong>{ reaisOuTraco(t.Evento.PrecoPacoteCentavos) }</strong>, com { incluiTexto(t.Evento) }. Cada ingresso tem um titular, com nome e CPF.
+				<p class="pacote">
+					<span>Pacote</span>
+					<strong>{ reaisOuTraco(t.Evento.PrecoPacoteCentavos) }</strong>
+					<small>Com { incluiTexto(t.Evento) }. Cada ingresso tem um titular, com nome e CPF.</small>
 				</p>
-				@errosDaCompra(t.Erros)
+				@errosDaCompra(t)
 				<label>
 					Seu nome completo
-					<input type="text" name="nome" value={ t.Form.Nome } required maxlength="200" autocomplete="name"/>
+					<input type="text" name="nome" value={ t.Form.Nome } required maxlength="200" autocomplete="name" { ligar("nome", "", t.Erros)... }/>
 					@erroDaCompra("nome", t.Erros)
 				</label>
 				<label>
 					CPF
-					<input type="text" name="cpf" value={ t.Form.CPF } required inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"/>
+					<input type="text" name="cpf" value={ t.Form.CPF } required maxlength="14" inputmode="numeric" placeholder="000.000.000-00" autocomplete="off" { ligar("cpf", "", t.Erros)... }/>
 					@erroDaCompra("cpf", t.Erros)
 				</label>
 				<label>
 					E-mail
-					<input type="email" name="email" value={ t.Form.Email } required maxlength="200" autocomplete="email"/>
-					<small>É por ele que chegam o formulário dos titulares, os links de pagamento e os ingressos.</small>
+					<input type="email" name="email" value={ t.Form.Email } required maxlength="200" autocomplete="email" { ligar("email", "ajuda-email", t.Erros)... }/>
+					<small id="ajuda-email">É por ele que chegam o formulário dos titulares, os links de pagamento e os ingressos.</small>
 					@erroDaCompra("email", t.Erros)
 				</label>
 				<label>
 					Telefone com DDD
-					<input type="tel" name="telefone" value={ t.Form.Telefone } required maxlength="30" placeholder="(11) 99999-0000" autocomplete="tel"/>
+					<input type="tel" name="telefone" value={ t.Form.Telefone } required maxlength="30" placeholder="(11) 99999-0000" autocomplete="tel" { ligar("telefone", "", t.Erros)... }/>
 					@erroDaCompra("telefone", t.Erros)
 				</label>
 				<label class="opcao">
@@ -182,39 +216,60 @@ func pacoteDoScript(t telaDeCompra) string {
 	return centavosTexto(t.Evento.PrecoPacoteCentavos)
 }
 
-templ paginaCompraRecebida() {
-	@publica("Compra recebida") {
-		<section class="cartao">
-			<h1>Compra recebida</h1>
-			<p>Obrigado! Sua compra vai passar por aprovação. Depois, você recebe por e-mail o formulário para informar os titulares dos ingressos.</p>
+// Tons das páginas de aviso: o sinal no topo repete, em cor e ícone, o que o
+// título já diz.
+const (
+	tomOk      = "ok"
+	tomAtencao = "atencao"
+	tomFalha   = "falha"
+)
+
+func iconeDoTom(tom string) string {
+	switch tom {
+	case tomOk:
+		return "circle-check"
+	case tomAtencao:
+		return "clock"
+	default:
+		return "circle-alert"
+	}
+}
+
+// paginaDeAviso é a página curta do comprador depois de um envio ou de um
+// link que não abre.
+templ paginaDeAviso(aba, titulo, tom string) {
+	@publica(aba) {
+		<section class={ "cartao", "resultado", tom }>
+			<span class="sinal">
+				@icone(iconeDoTom(tom))
+			</span>
+			<h1>{ titulo }</h1>
+			{ children... }
 		</section>
+	}
+}
+
+templ paginaCompraRecebida() {
+	@paginaDeAviso("Compra recebida", "Compra recebida", tomOk) {
+		<p>Obrigado! Sua compra vai passar por aprovação. Depois, você recebe por e-mail o formulário para informar os titulares dos ingressos.</p>
 	}
 }
 
 templ paginaCompraJaRegistrada() {
-	@publica("Link já usado") {
-		<section class="cartao">
-			<h1>Este link já foi usado</h1>
-			<p>Se foi você quem enviou, sua compra está registrada e aguarda aprovação. Para outra compra, peça um link novo a quem atendeu você.</p>
-		</section>
+	@paginaDeAviso("Link já usado", "Este link já foi usado", tomAtencao) {
+		<p>Se foi você quem enviou, sua compra está registrada e aguarda aprovação. Para outra compra, peça um link novo a quem atendeu você.</p>
 	}
 }
 
 templ paginaCompraIndisponivel() {
-	@publica("Link indisponível") {
-		<section class="cartao">
-			<h1>Link de compra indisponível</h1>
-			<p>Este link expirou ou não está mais ativo. Peça um link novo a quem atendeu você.</p>
-		</section>
+	@paginaDeAviso("Link indisponível", "Link de compra indisponível", tomFalha) {
+		<p>Este link expirou ou não está mais ativo. Peça um link novo a quem atendeu você.</p>
 	}
 }
 
 templ paginaMuitasTentativas() {
-	@publica("Muitas tentativas") {
-		<section class="cartao">
-			<h1>Muitas tentativas</h1>
-			<p>Recebemos envios demais em pouco tempo. Tente de novo daqui a uma hora.</p>
-		</section>
+	@paginaDeAviso("Muitas tentativas", "Muitas tentativas", tomAtencao) {
+		<p>Recebemos envios demais em pouco tempo. Tente de novo daqui a uma hora.</p>
 	}
 }
 

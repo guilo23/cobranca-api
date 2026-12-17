@@ -76,6 +76,15 @@ func TestFluxoDeCompra(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "CPF inválido.") || !strings.Contains(corpo, `value="Ana Compradora"`) {
 		t.Fatalf("CPF inválido: %d", resp.StatusCode)
 	}
+	conferirErroLigado(t, corpo, "cpf")
+	semForma := compraValida()
+	semForma.Del("forma")
+	semForma.Set("email", "sem-arroba")
+	_, corpo = comprador.pedir(t, "POST", link, semForma)
+	conferirErroLigado(t, corpo, "email")
+	if !strings.Contains(corpo, `aria-describedby="erro-forma"`) || !strings.Contains(corpo, `id="campo-forma"`) || !strings.Contains(corpo, `href="#campo-forma"`) {
+		t.Error("forma de pagamento sem o erro ligado ao grupo")
+	}
 	acima := compraValida()
 	acima.Set("extras", "3")
 	resp, corpo = comprador.pedir(t, "POST", link, acima)

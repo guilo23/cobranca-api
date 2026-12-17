@@ -32,6 +32,15 @@ func TestFluxoDePagamentoPix(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "R$ 200,00") || !strings.Contains(corpo, "00020126PIX-") {
 		t.Fatalf("página do Pix: %d %s", resp.StatusCode, corpo)
 	}
+	// O botão de copiar aponta para o código e só aparece com o script.
+	if !regexp.MustCompile(`<textarea id="pix-codigo" readonly[^>]*>00020126PIX-`).MatchString(corpo) ||
+		!strings.Contains(corpo, `<button type="button" data-copiar="pix-codigo" hidden>`) ||
+		!strings.Contains(corpo, `<script src="/static/copiar.js" defer>`) || !strings.Contains(corpo, `role="status" data-copiado`) {
+		t.Error("Pix sem o botão de copiar")
+	}
+	if resp, js := comprador.pedir(t, "GET", "/static/copiar.js", nil); resp.StatusCode != http.StatusOK || !strings.Contains(js, "clipboard") {
+		t.Errorf("copiar.js: %d", resp.StatusCode)
+	}
 	resp, corpo = comprador.pedir(t, "GET", link+"/qr.png", nil)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !strings.HasPrefix(corpo, "\x89PNG") {
 		t.Fatalf("imagem do QR: %d", resp.StatusCode)

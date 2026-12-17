@@ -186,7 +186,7 @@ Só avançar com `go test ./...` e `go test -race ./...` passando. PostgreSQL re
 Segue os guias da Modern Web Guidance, do Chrome (https://github.com/GoogleChrome/modern-web-guidance, commit `f86bda7`). Não muda regra de negócio, rota, e-mail, PDF nem a CSP, e o que funciona sem JavaScript continua assim.
 
 - [x] 10a. Base: cores, fonte, campos, botões, selos, avisos, foco visível, menu novo com a página atual, gráficos com o Chart.js na visão geral e no resumo do evento. Testes: menu marca a seção certa; gráfico com os dados do evento e reserva sem script; estáticos com ETag. Validação: aprovação do visual pelo usuário.
-- [ ] 10b. Comprador: compra, extras, titulares, pagamento Pix (com botão de copiar) e páginas de aviso, primeiro para o celular; erros ligados aos campos para leitores de tela.
+- [x] 10b. Comprador: compra, extras, titulares, pagamento Pix (com botão de copiar) e páginas de aviso, primeiro para o celular; erros ligados aos campos para leitores de tela.
 - [ ] 10c. Painel: vendas, detalhe da venda, aprovações, cobranças, inadimplentes, alertas, eventos e formulários; no celular, tabelas viram cartões com as ações à vista; cabeçalhos de tabela identificados.
 - [ ] 10d. Portaria e revisão: leitura do QR com resultado grande, inclusive ao sol; teste em celular real e só com o teclado.
 

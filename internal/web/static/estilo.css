@@ -137,6 +137,7 @@ button:hover, .botao:hover { background: var(--marca-forte); }
 /* ---------- Formulários ---------- */
 form.cartao { display: flex; flex-direction: column; gap: 18px; }
 form.cartao > p { margin: 0; }
+form.cartao > h1 { margin: 0; }
 .painel form.cartao:not(.filtros) { max-width: 720px; }
 label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-weight: 500; }
 input, select, textarea { font: 400 1rem/1.4 var(--fonte); color: var(--texto); background: var(--fundo); min-height: 44px; padding: 10px 12px; border: 1px solid var(--borda-campo); border-radius: var(--raio-menor); }
@@ -146,7 +147,9 @@ textarea { resize: vertical; }
 ::placeholder { color: #8f8f99; opacity: 1; }
 input[type=radio], input[type=checkbox] { width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; flex: none; }
 /* O campo com erro também ganha a borda, além do texto. */
-label:has(> .erro) > :is(input, select, textarea) { border-color: var(--vermelho); }
+label:has(> .erro) > :is(input, select, textarea), [aria-invalid="true"] { border-color: var(--vermelho); }
+.erro:has(> .icone) { display: flex; align-items: flex-start; gap: 6px; }
+.erro .icone { width: 16px; height: 16px; margin-top: 3px; }
 fieldset { min-width: 0; margin: 0; border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 14px; }
 legend { font-weight: 600; padding: 0 6px; }
 .opcao { flex-direction: row; align-items: center; gap: 10px; font-weight: 400; min-height: 32px; }
@@ -164,7 +167,7 @@ legend { font-weight: 600; padding: 0 6px; }
 /* Quantidade de extras só com a caixa "Quero ingressos extras" marcada. */
 .compra .extras { display: none; }
 .compra:has(input[name=quer_extras]:checked) .extras { display: block; }
-.total { font-weight: 600; font-size: 1.125rem; margin: 0; }
+.total { font-weight: 600; font-size: 1.125rem; margin: 0; padding: 12px 16px; border-radius: var(--raio-menor); background: var(--elevado); font-variant-numeric: tabular-nums; }
 .total:empty { display: none; }
 
 /* ---------- Páginas sem menu: login e comprador ---------- */
@@ -173,6 +176,39 @@ legend { font-weight: 600; padding: 0 6px; }
 .publico { max-width: 592px; }
 .login > .marca, .publico > .marca { margin: 0 0 20px; }
 .login button, .publico .cartao > button { align-self: stretch; min-height: 48px; }
+@media (max-width: 600px) {
+  .login, .publico { margin: 16px auto 32px; }
+  .publico .cartao { padding: 16px; }
+  .publico h1 { font-size: 1.375rem; }
+}
+/* Opções de pagamento como caixas grandes, fáceis de tocar. */
+.escolhas .opcao { min-height: 48px; padding: 10px 14px; border: 1px solid var(--linha); border-radius: var(--raio-menor); cursor: pointer; }
+.escolhas .opcao:hover { border-color: var(--borda-campo); }
+.escolhas .opcao:has(:checked) { border-color: var(--marca); background: var(--elevado); }
+.pacote, .valor { display: flex; flex-direction: column; gap: 2px; }
+.pacote > span, .valor > span { color: var(--fraco); }
+.pacote strong, .valor strong { font-size: 1.75rem; line-height: 1.2; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.valor { margin: 0 0 20px; }
+/* Resumo de erros: recebe o foco ao abrir a página recusada. */
+.resumo .titulo { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
+.resumo p { margin: 8px 0 0; }
+.resumo ul { margin: 8px 0 0; padding-inline-start: 22px; }
+.resumo a { color: inherit; text-decoration-color: currentColor; }
+.validade { display: flex; align-items: flex-start; gap: 8px; color: var(--fraco); }
+.validade .icone { width: 16px; height: 16px; margin-top: 2px; }
+/* Pix: o copia e cola vem primeiro, com o botão largo. */
+.pix textarea { width: 100%; font: 400 .875rem/1.4 ui-monospace, monospace; word-break: break-all; }
+.pix > label + button { display: flex; width: 100%; min-height: 52px; margin-top: 12px; font-size: 1rem; }
+.copiado { margin: 10px 0 0; color: var(--verde); font-weight: 500; }
+.copiado:empty { display: none; }
+.pix h2 { margin-top: 28px; }
+/* Páginas de aviso: o sinal repete, em cor e ícone, o que o título diz. */
+.resultado .sinal { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 16px; border-radius: 50%; background: var(--elevado); }
+.resultado .sinal .icone { width: 26px; height: 26px; }
+.resultado.ok .sinal { background: var(--verde-fundo); color: var(--verde); }
+.resultado.atencao .sinal { background: var(--ambar-fundo); color: var(--ambar); }
+.resultado.falha .sinal { background: var(--vermelho-fundo); color: var(--vermelho); }
+.resultado h1 { margin-bottom: 12px; }
 /* O leitor do banco precisa do fundo branco em volta do QR. */
 .qr { display: block; margin: 16px auto; padding: 12px; box-sizing: content-box; background: #fff; border-radius: var(--raio-menor); image-rendering: pixelated; }
 

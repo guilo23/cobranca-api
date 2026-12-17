@@ -120,6 +120,10 @@ func TestFluxoDeAprovacaoEFormulario(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "CPF inválido.") || !strings.Contains(corpo, `value="Bruno"`) {
 		t.Fatalf("CPF inválido: %d", resp.StatusCode)
 	}
+	conferirErroLigado(t, corpo, "cpf.0")
+	if !strings.Contains(corpo, ">Ingresso 2: CPF inválido.</a>") {
+		t.Error("resumo não diz de qual ingresso é o erro")
+	}
 	resp, corpo = comprador.pedir(t, "POST", link, url.Values{"nome": {"Bruno"}, "cpf": {"11144477735"}})
 	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Titulares recebidos") {
 		t.Fatalf("envio: %d", resp.StatusCode)

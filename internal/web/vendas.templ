@@ -208,12 +208,11 @@ templ paginaFormulario(token string, t telaTitulares) {
 				Olá, { t.Form.Comprador }. Informe o nome e o CPF de quem vai usar cada ingresso.
 				Cada CPF pode ter só um ingresso neste evento.
 			</p>
-			<p><small>Este link vale até { quando(t.Form.ValidoAte) } e só pode ser enviado uma vez.</small></p>
-			if t.Erros["geral"] != "" {
-				<p class="erro" role="alert">{ t.Erros["geral"] }</p>
-			} else if len(t.Erros) > 0 {
-				<p class="erro" role="alert">Não foi possível enviar. Confira os campos marcados.</p>
-			}
+			<p class="validade">
+				@icone("clock")
+				<small>Este link vale até { quando(t.Form.ValidoAte) } e só pode ser enviado uma vez.</small>
+			</p>
+			@resumoDeErros(t.Erros["geral"], t.errosEmOrdem())
 			if p := t.Form.PrimeiroTitular; p != nil {
 				<fieldset>
 					<legend>Ingresso 1: o seu</legend>
@@ -225,17 +224,13 @@ templ paginaFormulario(token string, t telaTitulares) {
 					<legend>Ingresso { strconv.Itoa(i + 1 + t.Form.Quantidade - t.Form.ADigitar()) }</legend>
 					<label>
 						Nome completo
-						<input type="text" name="nome" value={ t.valor(i).Nome } required autocomplete="off"/>
-						if msg := t.Erros["nome."+strconv.Itoa(i)]; msg != "" {
-							<span class="erro">{ msg }</span>
-						}
+						<input type="text" name="nome" value={ t.valor(i).Nome } required autocomplete="off" { ligar("nome."+strconv.Itoa(i), "", t.Erros)... }/>
+						@erroLigado("nome."+strconv.Itoa(i), t.Erros)
 					</label>
 					<label>
 						CPF
-						<input type="text" name="cpf" value={ t.valor(i).CPF } inputmode="numeric" required autocomplete="off" placeholder="000.000.000-00"/>
-						if msg := t.Erros["cpf."+strconv.Itoa(i)]; msg != "" {
-							<span class="erro">{ msg }</span>
-						}
+						<input type="text" name="cpf" value={ t.valor(i).CPF } inputmode="numeric" required maxlength="14" autocomplete="off" placeholder="000.000.000-00" { ligar("cpf."+strconv.Itoa(i), "", t.Erros)... }/>
+						@erroLigado("cpf."+strconv.Itoa(i), t.Erros)
 					</label>
 				</fieldset>
 			}
@@ -245,26 +240,20 @@ templ paginaFormulario(token string, t telaTitulares) {
 }
 
 templ paginaLinkInvalido() {
-	@publica("Link inválido") {
-		<section class="cartao">
-			<h1>Link inválido ou expirado</h1>
-			<p>Este link não vale mais. Se você ainda precisa informar os titulares, fale com quem fez a sua venda para receber um link novo.</p>
-		</section>
+	@paginaDeAviso("Link inválido", "Link inválido ou expirado", tomFalha) {
+		<p>Este link não vale mais. Se você ainda precisa informar os titulares, fale com quem fez a sua venda para receber um link novo.</p>
 	}
 }
 
 // link só vem preenchido no ambiente local (MOSTRAR_LINKS).
 templ paginaTitularesRecebidos(link string) {
-	@publica("Titulares recebidos") {
-		<section class="cartao">
-			<h1>Titulares recebidos</h1>
-			<p>Obrigado! Em breve você recebe por e-mail o link de pagamento.</p>
-			if link != "" {
-				<p class="aviso">
-					Link de pagamento (só no ambiente local): <a href={ templ.SafeURL("/pagar/" + link) }>{ "/pagar/" + link }</a>
-				</p>
-			}
-		</section>
+	@paginaDeAviso("Titulares recebidos", "Titulares recebidos", tomOk) {
+		<p>Obrigado! Em breve você recebe por e-mail o link de pagamento.</p>
+		if link != "" {
+			<p class="aviso">
+				Link de pagamento (só no ambiente local): <a href={ templ.SafeURL("/pagar/" + link) }>{ "/pagar/" + link }</a>
+			</p>
+		}
 	}
 }
 
@@ -275,44 +264,53 @@ func parcelaTexto(d cobranca.Destino) string {
 	return "Parcela " + strconv.Itoa(d.Numero) + " de " + strconv.Itoa(d.Total)
 }
 
+// paginaPix põe o copia e cola primeiro: no celular, o QR na mesma tela não
+// serve. O botão Copiar só aparece com JavaScript (copiar.js); sem ele, o
+// código pode ser selecionado e copiado à mão.
 templ paginaPix(token string, d cobranca.Destino) {
 	@publica("Pagamento") {
-		<section class="cartao">
+		<section class="cartao pix">
 			<h1>{ d.Evento }</h1>
-			<p>{ parcelaTexto(d) }: <strong>{ dinheiro.Reais(d.ValorCentavos) }</strong></p>
-			<img class="qr" src={ "/pagar/" + token + "/qr.png" } alt="QR Code Pix" width="240" height="240"/>
+			<p class="valor">
+				<span>{ parcelaTexto(d) }</span>
+				<strong>{ dinheiro.Reais(d.ValorCentavos) }</strong>
+			</p>
 			<label>
 				Pix copia e cola
-				<textarea readonly rows="4">{ d.QRTexto }</textarea>
+				<textarea id="pix-codigo" readonly rows="5" aria-describedby="pix-como">{ d.QRTexto }</textarea>
 			</label>
-			<p><small>Este QR vale até { quando(d.ValidoAte) }. Depois disso, abra este mesmo link de novo para gerar outro.</small></p>
+			<button type="button" data-copiar="pix-codigo" hidden>
+				@icone("copy")
+				Copiar código Pix
+			</button>
+			<p class="copiado" role="status" data-copiado></p>
+			<p id="pix-como"><small>No app do seu banco, escolha Pix copia e cola e cole o código.</small></p>
+			<h2>Ou leia o QR Code</h2>
+			<p><small>Em outro aparelho, com a câmera do app do banco.</small></p>
+			<img class="qr" src={ "/pagar/" + token + "/qr.png" } alt="QR Code Pix" width="240" height="240"/>
+			<p class="validade">
+				@icone("clock")
+				<small>Este código vale até { quando(d.ValidoAte) }. Depois disso, abra este mesmo link de novo para gerar outro.</small>
+			</p>
 		</section>
+		<script src="/static/copiar.js" defer></script>
 	}
 }
 
 templ paginaParcelaQuitada(d cobranca.Destino) {
-	@publica("Pagamento confirmado") {
-		<section class="cartao">
-			<h1>Pagamento confirmado</h1>
-			<p>{ parcelaTexto(d) } de { d.Evento } já está paga. Obrigado!</p>
-		</section>
+	@paginaDeAviso("Pagamento confirmado", "Pagamento confirmado", tomOk) {
+		<p>{ parcelaTexto(d) } de { d.Evento } já está paga. Obrigado!</p>
 	}
 }
 
 templ paginaPagamentoInvalido() {
-	@publica("Link inválido") {
-		<section class="cartao">
-			<h1>Link de pagamento inválido</h1>
-			<p>Este link não vale mais. Fale com quem fez a sua venda.</p>
-		</section>
+	@paginaDeAviso("Link inválido", "Link de pagamento inválido", tomFalha) {
+		<p>Este link não vale mais. Fale com quem fez a sua venda.</p>
 	}
 }
 
 templ paginaPagamentoIndisponivel() {
-	@publica("Pagamento indisponível") {
-		<section class="cartao">
-			<h1>Pagamento indisponível no momento</h1>
-			<p>Não foi possível gerar o pagamento agora. Tente de novo em alguns minutos.</p>
-		</section>
+	@paginaDeAviso("Pagamento indisponível", "Pagamento indisponível no momento", tomAtencao) {
+		<p>Não foi possível gerar o pagamento agora. Tente de novo em alguns minutos.</p>
 	}
 }
