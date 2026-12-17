@@ -187,7 +187,7 @@ Segue os guias da Modern Web Guidance, do Chrome (https://github.com/GoogleChrom
 
 - [x] 10a. Base: cores, fonte, campos, botões, selos, avisos, foco visível, menu novo com a página atual, gráficos com o Chart.js na visão geral e no resumo do evento. Testes: menu marca a seção certa; gráfico com os dados do evento e reserva sem script; estáticos com ETag. Validação: aprovação do visual pelo usuário.
 - [x] 10b. Comprador: compra, extras, titulares, pagamento Pix (com botão de copiar) e páginas de aviso, primeiro para o celular; erros ligados aos campos para leitores de tela.
-- [ ] 10c. Painel: vendas, detalhe da venda, aprovações, cobranças, inadimplentes, alertas, eventos e formulários; no celular, tabelas viram cartões com as ações à vista; cabeçalhos de tabela identificados.
+- [ ] 10c. Painel: vendas, detalhe da venda, aprovações, cobranças, inadimplentes, alertas, eventos e formulários; no celular, tabelas viram cartões com as ações à vista; cabeçalhos de tabela identificados. Textos em linguagem simples, para quem não é da área: sem jargão técnico (HTTP, código de erro, token, webhook, "operação"); dizer o que aconteceu e o que fazer. Começar pelos alertas (ex.: a recusa do PagBank mostra "HTTP 400").
 - [ ] 10d. Portaria e revisão: leitura do QR com resultado grande, inclusive ao sol; teste em celular real e só com o teclado.
 
 ## Lançamento
