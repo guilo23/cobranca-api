@@ -340,14 +340,14 @@ templ paginaHistoricoDeLinks(e evento.Evento, t telaLinks, rc recados) {
 			if len(t.Links) == 0 {
 				<p>Nenhum link gerado.</p>
 			} else {
-				<table>
-					<thead>
-						<tr><th>Link</th><th>Situação</th><th>Criado</th><th>Válido até</th><th></th></tr>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup">
+						<tr role="row"><th scope="col" role="columnheader">Link</th><th scope="col" role="columnheader">Situação</th><th scope="col" role="columnheader">Criado</th><th scope="col" role="columnheader">Válido até</th><th scope="col" role="columnheader"><span class="oculto">Ações</span></th></tr>
 					</thead>
-					<tbody>
+					<tbody role="rowgroup">
 						for _, l := range t.Links {
-							<tr>
-								<td>
+							<tr role="row">
+								<td role="cell" data-rotulo="Link">
 									if l.Comprador != nil {
 										Extras de { *l.Comprador }
 										<br/>
@@ -362,7 +362,7 @@ templ paginaHistoricoDeLinks(e evento.Evento, t telaLinks, rc recados) {
 										<small>permite dias 1 a 4</small>
 									}
 								</td>
-								<td>
+								<td role="cell" data-rotulo="Situação">
 									<span class={ "selo", l.Situacao(t.Agora) }>{ l.Situacao(t.Agora) }</span>
 									if l.VendaID != nil {
 										<small>venda #{ idTexto(*l.VendaID) }</small>
@@ -372,9 +372,9 @@ templ paginaHistoricoDeLinks(e evento.Evento, t telaLinks, rc recados) {
 										<small class="erro">Última recusa ({ quando(*l.RecusadoEm) }): { *l.UltimaRecusa }</small>
 									}
 								</td>
-								<td>{ quando(l.CriadoEm) }</td>
-								<td>{ quando(l.ValidoAte) }</td>
-								<td>
+								<td role="cell" data-rotulo="Criado">{ quando(l.CriadoEm) }</td>
+								<td role="cell" data-rotulo="Válido até">{ quando(l.ValidoAte) }</td>
+								<td role="cell" data-rotulo="">
 									if l.Situacao(t.Agora) == "aberto" {
 										<div class="linha">
 											@campoDoLink(l, t.Base)
@@ -448,15 +448,15 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 						(mostrando só as { strconv.Itoa(visao.MaxLinhas) } mais recentes; use os filtros)
 					}
 				</p>
-				<table>
-					<thead>
-						<tr><th>#</th><th>Comprador</th><th>Evento</th><th>Tipo</th><th>Ingressos</th><th>Total</th><th>Forma</th><th>Status</th><th>Pago</th><th>Em aberto</th><th>Criada</th><th></th></tr>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup">
+						<tr role="row"><th scope="col" role="columnheader" class="so-largo">#</th><th scope="col" role="columnheader">Comprador</th><th scope="col" role="columnheader">Evento</th><th scope="col" role="columnheader" class="so-largo">Tipo</th><th scope="col" role="columnheader">Ingressos</th><th scope="col" role="columnheader">Total</th><th scope="col" role="columnheader">Forma</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader" class="so-largo">Pago</th><th scope="col" role="columnheader">Em aberto</th><th scope="col" role="columnheader" class="so-largo">Criada</th><th scope="col" role="columnheader"><span class="oculto">Ações</span></th></tr>
 					</thead>
-					<tbody>
+					<tbody role="rowgroup">
 						for _, v := range vendas {
-							<tr>
-								<td><a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>{ idTexto(v.ID) }</a></td>
-								<td>
+							<tr role="row">
+								<td role="cell" data-rotulo="#" class="so-largo"><a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>{ idTexto(v.ID) }</a></td>
+								<td role="cell" data-rotulo="Comprador">
 									<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>{ v.Comprador }</a>
 									<br/>
 									<small>{ cpfBR(v.CPF) } · { v.Email } · { v.Telefone }</small>
@@ -467,28 +467,28 @@ templ paginaVendas(f visao.Filtro, eventos []evento.Evento, vendas []visao.Venda
 										</form>
 									}
 								</td>
-								<td><a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a></td>
-								<td>
+								<td role="cell" data-rotulo="Evento"><a href={ templ.SafeURL(caminho(v.EventoID, "")) }>{ v.Evento }</a></td>
+								<td role="cell" data-rotulo="Tipo" class="so-largo">
 									{ v.Tipo.Texto() }
 									if v.VendaPacoteID != nil {
 										<br/>
 										<small>do pacote #{ idTexto(*v.VendaPacoteID) }</small>
 									}
 								</td>
-								<td>
+								<td role="cell" data-rotulo="Ingressos">
 									{ strconv.Itoa(v.Quantidade) }
 									if v.Extras > 0 {
 										<br/>
 										<small>{ extrasTexto(v.Extras) }</small>
 									}
 								</td>
-								<td>{ dinheiro.Reais(v.TotalCentavos) }</td>
-								<td>{ v.Forma() }</td>
-								<td><span class={ "selo", string(v.Status) }>{ v.Status.Texto() }</span></td>
-								<td>{ dinheiro.Reais(v.PagoCentavos) }</td>
-								<td>{ dinheiro.Reais(v.EmAbertoCentavos) }</td>
-								<td>{ quando(v.CriadoEm) }</td>
-								<td>
+								<td role="cell" data-rotulo="Total">{ dinheiro.Reais(v.TotalCentavos) }</td>
+								<td role="cell" data-rotulo="Forma">{ v.Forma() }</td>
+								<td role="cell" data-rotulo="Status"><span class={ "selo", string(v.Status) }>{ v.Status.Texto() }</span></td>
+								<td role="cell" data-rotulo="Pago" class="so-largo">{ dinheiro.Reais(v.PagoCentavos) }</td>
+								<td role="cell" data-rotulo="Em aberto">{ dinheiro.Reais(v.EmAbertoCentavos) }</td>
+								<td role="cell" data-rotulo="Criada" class="so-largo">{ quando(v.CriadoEm) }</td>
+								<td role="cell" data-rotulo="">
 									if temTitulares(v.Status) {
 										<p><a class="botao secundario" href={ templ.SafeURL(rotaVenda(v.ID, "/ingressos")) }>Ingressos</a></p>
 									}
@@ -523,11 +523,12 @@ templ paginaAlertas(alertas []visao.Alerta, resolvidos bool, fila email.Situacao
 			</p>
 			if fila.Pausada(agora) {
 				<p class="erro alerta">
-					Envio pausado até { quando(*fila.PausadaAte) }:
+					Os e-mails não estão saindo até { quando(*fila.PausadaAte) }.
 					if fila.Motivo == "autorizacao" {
-						o Gmail recusou a autorização. O envio é tentado de novo a cada hora.
+						O Gmail parou de aceitar os e-mails do sistema, e o sistema tenta de novo a cada hora. O que fazer: peça ao
+						responsável técnico para renovar a permissão do Gmail.
 					} else {
-						limite de envio do Gmail atingido.
+						O Gmail chegou ao limite de e-mails por dia. Eles continuam na fila e saem sozinhos depois; não é preciso fazer nada.
 					}
 				</p>
 			}
@@ -543,22 +544,22 @@ templ paginaAlertas(alertas []visao.Alerta, resolvidos bool, fila email.Situacao
 			if len(alertas) == 0 {
 				<p>Nenhum alerta.</p>
 			} else {
-				<table>
-					<thead>
-						<tr><th>Quando</th><th>Evento</th><th>Venda</th><th>Alerta</th><th></th></tr>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup">
+						<tr role="row"><th scope="col" role="columnheader">Quando</th><th scope="col" role="columnheader">Evento</th><th scope="col" role="columnheader">Venda</th><th scope="col" role="columnheader">Alerta</th><th scope="col" role="columnheader"><span class="oculto">Ações</span></th></tr>
 					</thead>
-					<tbody>
+					<tbody role="rowgroup">
 						for _, a := range alertas {
-							<tr>
-								<td>{ quando(a.CriadoEm) }</td>
+							<tr role="row">
+								<td role="cell" data-rotulo="Quando">{ quando(a.CriadoEm) }</td>
 								if a.VendaID != nil {
-									<td><a href={ templ.SafeURL(caminho(*a.EventoID, "")) }>{ a.Evento }</a></td>
-									<td><a href={ templ.SafeURL(rotaVenda(*a.VendaID, "")) }>#{ idTexto(*a.VendaID) } · { a.Comprador }</a></td>
+									<td role="cell" data-rotulo="Evento"><a href={ templ.SafeURL(caminho(*a.EventoID, "")) }>{ a.Evento }</a></td>
+									<td role="cell" data-rotulo="Venda"><a href={ templ.SafeURL(rotaVenda(*a.VendaID, "")) }>#{ idTexto(*a.VendaID) } · { a.Comprador }</a></td>
 								} else {
-									<td colspan="2">Geral</td>
+									<td role="cell" data-rotulo="Evento" colspan="2">Geral</td>
 								}
-								<td>{ a.Mensagem }</td>
-								<td>
+								<td role="cell" data-rotulo="Alerta">{ a.Mensagem }</td>
+								<td role="cell" data-rotulo="">
 									@resolucao(a, false)
 								</td>
 							</tr>

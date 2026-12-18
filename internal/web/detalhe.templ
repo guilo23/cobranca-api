@@ -176,27 +176,27 @@ templ paginaVenda(t telaDaVenda, rc recados) {
 			if len(t.Detalhe.Parcelas) == 0 {
 				<p>A cobrança é criada quando o comprador informa os titulares.</p>
 			} else {
-				<table>
-					<thead><tr><th>Parcela</th><th>Valor</th><th>Vencimento</th><th>Situação</th><th></th></tr></thead>
-					<tbody>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Parcela</th><th scope="col" role="columnheader">Valor</th><th scope="col" role="columnheader">Vencimento</th><th scope="col" role="columnheader">Situação</th><th scope="col" role="columnheader"><span class="oculto">Ações</span></th></tr></thead>
+					<tbody role="rowgroup">
 						for _, p := range t.Detalhe.Parcelas {
-							<tr>
-								<td>{ strconv.Itoa(p.Numero) } de { strconv.Itoa(len(t.Detalhe.Parcelas)) }</td>
-								<td>{ dinheiro.Reais(p.ValorCentavos) }</td>
-								<td>
+							<tr role="row">
+								<td role="cell" data-rotulo="Parcela">{ strconv.Itoa(p.Numero) } de { strconv.Itoa(len(t.Detalhe.Parcelas)) }</td>
+								<td role="cell" data-rotulo="Valor">{ dinheiro.Reais(p.ValorCentavos) }</td>
+								<td role="cell" data-rotulo="Vencimento">
 									if p.Vencimento != nil {
 										{ dia(*p.Vencimento) }
 									} else {
 										—
 									}
 								</td>
-								<td>{ situacaoDaParcela(p, t) }</td>
-								<td>
+								<td role="cell" data-rotulo="Situação">{ situacaoDaParcela(p, t) }</td>
+								<td role="cell" data-rotulo="">
 									if p.QuitadaEm == nil && p.TemLink && t.Venda.Status.Cobravel() {
 										<form method="post" action={ templ.SafeURL(rotaVenda(t.Venda.ID, "/link-pagamento")) }>
 											@voltarAVenda()
 											<input type="hidden" name="parcela" value={ strconv.Itoa(p.Numero) }/>
-											<button class="secundario" type="submit">Novo link de pagamento</button>
+											<button class="secundario" type="submit">Novo link</button>
 										</form>
 									}
 								</td>
@@ -210,21 +210,21 @@ templ paginaVenda(t telaDaVenda, rc recados) {
 			if len(t.Detalhe.Pagamentos) == 0 {
 				<p>Nenhum pagamento recebido.</p>
 			} else {
-				<table>
-					<thead><tr><th>Quando</th><th>Parcela</th><th>Valor</th><th>Situação</th><th>Transação</th><th></th></tr></thead>
-					<tbody>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Quando</th><th scope="col" role="columnheader">Parcela</th><th scope="col" role="columnheader">Valor</th><th scope="col" role="columnheader">Situação</th><th scope="col" role="columnheader" class="so-largo">Transação</th><th scope="col" role="columnheader"><span class="oculto">Ações</span></th></tr></thead>
+					<tbody role="rowgroup">
 						for _, p := range t.Detalhe.Pagamentos {
-							<tr>
-								<td>{ quando(p.PagoEm) }</td>
-								<td>{ strconv.Itoa(p.Parcela) }</td>
-								<td>
+							<tr role="row">
+								<td role="cell" data-rotulo="Quando">{ quando(p.PagoEm) }</td>
+								<td role="cell" data-rotulo="Parcela">{ strconv.Itoa(p.Parcela) }</td>
+								<td role="cell" data-rotulo="Valor">
 									{ dinheiro.Reais(p.ValorCentavos - p.JurosCentavos) }
 									if p.JurosCentavos > 0 {
 										<br/>
 										<small>+ { dinheiro.Reais(p.JurosCentavos) } de juros do cartão, do PagBank</small>
 									}
 								</td>
-								<td>
+								<td role="cell" data-rotulo="Situação">
 									if p.Quitou {
 										quitou a parcela
 									} else if p.AceitoEm != nil && p.AceitoPor != nil {
@@ -237,11 +237,11 @@ templ paginaVenda(t telaDaVenda, rc recados) {
 										<span class="erro">devolvido { dinheiro.Reais(p.DevolvidoCentavos) }, avisado pelo PagBank</span>
 									}
 								</td>
-								<td><small>{ p.TransacaoID }</small></td>
-								<td>
+								<td role="cell" data-rotulo="Transação" class="so-largo"><small>{ p.TransacaoID }</small></td>
+								<td role="cell" data-rotulo="">
 									<div class="acoes">
 										if p.PodeAceitar(t.Venda.Status) {
-											<a href={ templ.SafeURL(rotaPagamento(p.ID, "/quitar")) }>Quitar perdoando a diferença</a>
+											<a href={ templ.SafeURL(rotaPagamento(p.ID, "/quitar")) }>Aceitar pagamento</a>
 										}
 										if p.PodeReembolsar() {
 											<a href={ templ.SafeURL(rotaPagamento(p.ID, "/reembolso")) }>Registrar reembolso</a>
@@ -297,15 +297,15 @@ templ paginaVenda(t telaDaVenda, rc recados) {
 			if len(t.Detalhe.Emails) == 0 {
 				<p>Nenhum e-mail.</p>
 			} else {
-				<table>
-					<thead><tr><th>E-mail</th><th>Para</th><th>Na fila desde</th><th>Situação</th></tr></thead>
-					<tbody>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">E-mail</th><th scope="col" role="columnheader">Para</th><th scope="col" role="columnheader">Na fila desde</th><th scope="col" role="columnheader">Situação</th></tr></thead>
+					<tbody role="rowgroup">
 						for _, e := range t.Detalhe.Emails {
-							<tr>
-								<td>{ tipoDoEmail(e) }</td>
-								<td>{ e.Para }</td>
-								<td>{ quando(e.CriadoEm) }</td>
-								<td>
+							<tr role="row">
+								<td role="cell" data-rotulo="E-mail">{ tipoDoEmail(e) }</td>
+								<td role="cell" data-rotulo="Para">{ e.Para }</td>
+								<td role="cell" data-rotulo="Na fila desde">{ quando(e.CriadoEm) }</td>
+								<td role="cell" data-rotulo="Situação">
 									{ situacaoDoEmail(e) }
 									if e.UltimoErro != nil && e.Status != "enviado" {
 										<br/>

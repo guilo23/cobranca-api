@@ -174,10 +174,11 @@ func (s *Servico) conciliarTransacao(ctx context.Context, p pagbank.Pedido, t pa
 		if err != nil || total <= registrado {
 			return err
 		}
-		msg := fmt.Sprintf("O PagBank avisou devolução de %s do pagamento da parcela %d (estorno ou chargeback).",
-			dinheiro.Reais(total), parcela.numero)
+		msg := fmt.Sprintf("O PagBank devolveu %s ao comprador, da parcela %d: o comprador pediu o dinheiro de volta "+
+			"ao banco ou à operadora do cartão.", dinheiro.Reais(total), parcela.numero)
 		if st.Ativa() && bloqueada == nil {
-			msg += " A entrada foi bloqueada: cancele a venda ou libere a entrada."
+			msg += " Por segurança, a entrada desta venda foi bloqueada na portaria. O que fazer: fale com o comprador; " +
+				"se a compra não vale mais, use \"Cancelar venda\"; se estiver tudo certo, use \"Liberar entrada\"."
 			if _, err := tx.Exec(ctx, `UPDATE vendas SET entrada_bloqueada_em = $2, bloqueio_motivo = $3,
 				atualizado_em = now() WHERE id = $1`, tt.vendaID, s.agora(), msg); err != nil {
 				return err
@@ -202,14 +203,14 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 	var motivo string
 	switch {
 	case quitada:
-		motivo = "a parcela já estava quitada"
+		motivo = "a parcela já estava paga"
 	case !st.Cobravel():
 		motivo = fmt.Sprintf("a venda está %s", st.Texto())
 	case tt.tipo == "pix" && pagoEm.After(tt.validoAte):
-		motivo = "o QR foi pago depois da validade"
+		motivo = "o comprador pagou o código Pix depois de ele vencer"
 	// Os juros do parcelamento no cartão são do comprador e vão para o PagBank.
 	case valor-t.JurosComprador != tt.valor:
-		motivo = fmt.Sprintf("o valor pago difere do cobrado (%s)", dinheiro.Reais(tt.valor))
+		motivo = fmt.Sprintf("o valor pago é diferente do cobrado, que era %s", dinheiro.Reais(tt.valor))
 	}
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO pagamentos (parcela_id, pedido_id, transacao_id, valor_centavos,
@@ -223,7 +224,9 @@ func (s *Servico) registrarPagamento(ctx context.Context, tx pgx.Tx, tt tentativ
 	}
 	if motivo != "" {
 		return id, alertar(ctx, tx, tt.vendaID, fmt.Sprintf(
-			"Pagamento de %s da parcela %d registrado, mas não quitou: %s. Decida entre quitar e devolver.",
+			"Chegou um pagamento de %s para a parcela %d, mas ele não foi aceito automaticamente porque %s. O que fazer: abra a venda e "+
+				"escolha entre aceitar o pagamento como está (\"Aceitar pagamento\") ou devolver o dinheiro ao comprador pelo "+
+				"PagBank e depois usar \"Registrar reembolso\".",
 			dinheiro.Reais(valor), numero, motivo))
 	}
 	return id, s.quitar(ctx, tx, tt.vendaID, tt.parcelaID, numero, pagoEm)

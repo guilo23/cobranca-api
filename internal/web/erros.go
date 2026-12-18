@@ -93,3 +93,27 @@ func (t telaTitulares) errosEmOrdem() []itemDeErro {
 		return "Ingresso " + strconv.Itoa(primeiro+k) + ": "
 	})
 }
+
+// rotulado é um campo com o nome que aparece na tela, para o resumo dizer
+// de qual campo é cada erro.
+type rotulado struct{ Campo, Rotulo string }
+
+// errosRotulados lista os erros na ordem dos campos, cada um com o rótulo.
+func errosRotulados(erros map[string]string, campos ...rotulado) []itemDeErro {
+	nomes := make([]string, len(campos))
+	rotulos := map[string]string{}
+	for i, c := range campos {
+		nomes[i], rotulos[c.Campo] = c.Campo, c.Rotulo
+	}
+	return emOrdem(erros, nomes, func(c string) string {
+		if r := rotulos[c]; r != "" {
+			return r + ": "
+		}
+		return ""
+	})
+}
+
+var camposDoEvento = []rotulado{{"nome", "Nome"}, {"data", "Data e hora do evento"}, {"local", "Local"},
+	{"preco_pacote", "Preço do pacote"}, {"ingressos_no_pacote", "Ingressos no pacote"}, {"preco_extra", "Preço do ingresso extra"},
+	{"limite_por_comprador", "Limite de extras por comprador"}, {"capacidade", "Capacidade"},
+	{"vendas_inicio", "Início das vendas"}, {"vendas_fim", "Fim das vendas"}}

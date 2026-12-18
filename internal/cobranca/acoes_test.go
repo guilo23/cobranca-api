@@ -155,7 +155,7 @@ func TestAceitarPagamentoQueNaoQuitou(t *testing.T) {
 		t.Fatal("a parcela não foi quitada na data do pagamento")
 	}
 	// O que houve na chegada continua registrado.
-	if got := a.texto("SELECT quitou || ':' || motivo || ':' || aceito_por FROM pagamentos"); got != "false:o QR foi pago depois da validade:1" {
+	if got := a.texto("SELECT quitou || ':' || motivo || ':' || aceito_por FROM pagamentos"); got != "false:o comprador pagou o código Pix depois de ele vencer:1" {
 		t.Fatalf("pagamento = %s", got)
 	}
 	_, err := a.svc.Aceitar(ctx, pg, 1)

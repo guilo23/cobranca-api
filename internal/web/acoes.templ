@@ -12,6 +12,7 @@ func rotaPagamento(id int64, sufixo string) string { return "/pagamentos/" + idT
 templ paginaCorrigirEmail(v aprovacao.Resumo, digitado, erro string) {
 	@painel("Corrigir e-mail do comprador") {
 		<form class="cartao" method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/email")) }>
+			@resumoDeErros("", errosRotulados(map[string]string{"email": erro}, rotulado{"email", "E-mail"}))
 			@resumoDaVenda(v)
 			<p>
 				Os e-mails anteriores podem ter ido para outra pessoa. Por isso, os links do formulário e de pagamento já
@@ -21,28 +22,23 @@ templ paginaCorrigirEmail(v aprovacao.Resumo, digitado, erro string) {
 			<p>A correção vale também para o cadastro do comprador e para as outras vendas ativas deste pacote, incluindo as de extras.</p>
 			<label>
 				E-mail
-				<input type="email" name="email" value={ digitado } required maxlength="200" autocomplete="off"/>
-				if erro != "" {
-					<span class="erro" role="alert">{ erro }</span>
-				}
+				<input type="email" name="email" value={ digitado } required maxlength="200" autocomplete="off" { ligar("email", "", map[string]string{"email": erro})... }/>
+				@erroLigado("email", map[string]string{"email": erro})
 			</label>
 			<div class="acoes">
-				<button type="submit">Corrigir e reenviar</button>
+				<button type="submit">Corrigir</button>
 				<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Voltar</a>
 			</div>
 		</form>
 	}
 }
 
-templ erroDoReembolso(erros cobranca.Erros, campo string) {
-	if erros[campo] != "" {
-		<span class="erro">{ erros[campo] }</span>
-	}
-}
+var camposDoReembolso = []rotulado{{"valor", "Valor devolvido"}, {"data", "Data da devolução"}, {"motivo", "Motivo"}}
 
 templ paginaReembolso(vendaID int64, p visao.Pagamento, f cobranca.Reembolso, erros cobranca.Erros) {
 	@painel("Registrar reembolso") {
 		<form class="cartao" method="post" action={ templ.SafeURL(rotaPagamento(p.ID, "/reembolso")) }>
+			@resumoDeErros(erros["geral"], errosRotulados(erros, camposDoReembolso...))
 			<p>
 				Pagamento de { dinheiro.Reais(p.ValorCentavos) } em { quando(p.PagoEm) }, na
 				<a href={ templ.SafeURL(rotaVenda(vendaID, "")) }>venda #{ idTexto(vendaID) }</a>.
@@ -56,18 +52,18 @@ templ paginaReembolso(vendaID int64, p visao.Pagamento, f cobranca.Reembolso, er
 			</p>
 			<label>
 				Valor devolvido (R$)
-				<input type="text" name="valor" value={ f.Valor } required inputmode="decimal"/>
-				@erroDoReembolso(erros, "valor")
+				<input type="text" name="valor" value={ f.Valor } required inputmode="decimal" { ligar("valor", "", erros)... }/>
+				@erroLigado("valor", erros)
 			</label>
 			<label>
 				Data da devolução
-				<input type="date" name="data" value={ f.Data } required/>
-				@erroDoReembolso(erros, "data")
+				<input type="date" name="data" value={ f.Data } required { ligar("data", "", erros)... }/>
+				@erroLigado("data", erros)
 			</label>
 			<label>
 				Motivo
-				<textarea name="motivo" required maxlength="500" rows="3">{ f.Motivo }</textarea>
-				@erroDoReembolso(erros, "motivo")
+				<textarea name="motivo" required maxlength="500" rows="3" { ligar("motivo", "", erros)... }>{ f.Motivo }</textarea>
+				@erroLigado("motivo", erros)
 			</label>
 			<div class="acoes">
 				<button type="submit">Registrar reembolso</button>
@@ -78,7 +74,7 @@ templ paginaReembolso(vendaID int64, p visao.Pagamento, f cobranca.Reembolso, er
 }
 
 templ paginaAceitar(vendaID int64, p visao.Pagamento) {
-	@painel("Quitar perdoando a diferença") {
+	@painel("Aceitar pagamento") {
 		<section class="cartao">
 			<p>
 				Pagamento de <strong>{ dinheiro.Reais(p.ValorCentavos - p.JurosCentavos) }</strong> em { quando(p.PagoEm) }, da parcela
@@ -94,7 +90,7 @@ templ paginaAceitar(vendaID int64, p visao.Pagamento) {
 			</p>
 			<div class="acoes">
 				<form method="post" action={ templ.SafeURL(rotaPagamento(p.ID, "/quitar")) }>
-					<button type="submit">Confirmar e quitar</button>
+					<button type="submit">Aceitar pagamento</button>
 				</form>
 				<a href={ templ.SafeURL(rotaVenda(vendaID, "")) }>Voltar</a>
 			</div>
@@ -111,7 +107,7 @@ templ resolucao(a visao.Alerta, naVenda bool) {
 			if naVenda {
 				@voltarAVenda()
 			}
-			<button class="secundario" type="submit">Marcar como resolvido</button>
+			<button class="secundario" type="submit">Resolver</button>
 		</form>
 	}
 }

@@ -124,7 +124,7 @@ templ paginaCobrancas(semTitulares, semPagamento, bloqueadas []aprovacao.Resumo,
 				@resumoDaVenda(v)
 				<div class="acoes">
 					<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/link-pagamento")) }>
-						<button type="submit">Novo link de pagamento</button>
+						<button type="submit">Novo link</button>
 					</form>
 					<a class="botao perigo" href={ templ.SafeURL(rotaVenda(v.ID, "/expirar")) }>Expirar venda</a>
 				</div>
@@ -156,7 +156,7 @@ templ paginaExpirar(v aprovacao.Resumo) {
 			<p>A venda será encerrada e as vagas, liberadas. O link do formulário deixa de valer. Não há como desfazer.</p>
 			<div class="acoes">
 				<form method="post" action={ templ.SafeURL(rotaVenda(v.ID, "/expirar")) }>
-					<button class="perigo" type="submit">Confirmar expiração</button>
+					<button class="perigo" type="submit">Expirar</button>
 				</form>
 				<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Voltar</a>
 			</div>
@@ -182,7 +182,7 @@ templ paginaCancelar(v aprovacao.Resumo) {
 					<textarea name="motivo" required maxlength="500" rows="3"></textarea>
 				</label>
 				<div class="acoes">
-					<button class="perigo" type="submit">Confirmar cancelamento</button>
+					<button class="perigo" type="submit">Cancelar venda</button>
 					<a href={ templ.SafeURL(rotaVenda(v.ID, "")) }>Voltar</a>
 				</div>
 			</form>

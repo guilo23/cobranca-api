@@ -57,17 +57,17 @@ func temTitulares(st venda.Status) bool { return st.Cobravel() || st == venda.Pa
 
 // tabelaDeTitulares mostra cada titular, o ingresso e o que dá para fazer.
 templ tabelaDeTitulares(v aprovacao.Resumo, linhas []ingresso.Linha) {
-	<table>
-		<thead>
-			<tr><th>Titular</th><th>CPF</th><th>Ingresso</th><th></th></tr>
+	<table class="cartoes" role="table">
+		<thead role="rowgroup">
+			<tr role="row"><th scope="col" role="columnheader">Titular</th><th scope="col" role="columnheader">CPF</th><th scope="col" role="columnheader">Ingresso</th><th scope="col" role="columnheader"><span class="oculto">Ações</span></th></tr>
 		</thead>
-		<tbody>
+		<tbody role="rowgroup">
 			for _, l := range linhas {
-				<tr>
-					<td>{ l.Nome }</td>
-					<td>{ cpfBR(l.CPF) }</td>
-					<td>{ situacaoDoIngresso(l) }</td>
-					<td>
+				<tr role="row">
+					<td role="cell" data-rotulo="Titular">{ l.Nome }</td>
+					<td role="cell" data-rotulo="CPF">{ cpfBR(l.CPF) }</td>
+					<td role="cell" data-rotulo="Ingresso">{ situacaoDoIngresso(l) }</td>
+					<td role="cell" data-rotulo="">
 						<div class="acoes">
 							if l.IngressoID != nil {
 								<a href={ templ.SafeURL("/ingressos/" + idTexto(*l.IngressoID) + "/pdf") }>Baixar PDF</a>
@@ -119,15 +119,14 @@ templ paginaIngressos(v aprovacao.Resumo, linhas []ingresso.Linha, rc recados) {
 templ paginaCorrigirTitular(vendaID int64, t ingresso.Titular, nome, doc string, erros ingresso.Erros) {
 	@painel("Corrigir titular") {
 		<form class="cartao" method="post" action={ templ.SafeURL(rotaVenda(vendaID, "/titulares/"+strconv.FormatInt(t.ID, 10))) }>
+			@resumoDeErros(erros["geral"], errosRotulados(erros, rotulado{"nome", "Nome"}, rotulado{"cpf", "CPF"}))
 			<p>
 				Se o ingresso já foi emitido, o QR antigo deixa de valer e o comprador recebe um PDF novo.
 			</p>
 			<label>
 				Nome
-				<input type="text" name="nome" value={ nome } required maxlength="200"/>
-				if erros["nome"] != "" {
-					<span class="erro">{ erros["nome"] }</span>
-				}
+				<input type="text" name="nome" value={ nome } required maxlength="200" { ligar("nome", "", erros)... }/>
+				@erroLigado("nome", erros)
 			</label>
 			if t.Comprador {
 				<p>
@@ -138,10 +137,8 @@ templ paginaCorrigirTitular(vendaID int64, t ingresso.Titular, nome, doc string,
 			} else {
 				<label>
 					CPF
-					<input type="text" name="cpf" value={ doc } required inputmode="numeric" maxlength="14"/>
-					if erros["cpf"] != "" {
-						<span class="erro">{ erros["cpf"] }</span>
-					}
+					<input type="text" name="cpf" value={ doc } required inputmode="numeric" maxlength="14" { ligar("cpf", "", erros)... }/>
+					@erroLigado("cpf", erros)
 				</label>
 			}
 			<div class="acoes">

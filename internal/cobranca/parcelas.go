@@ -228,8 +228,10 @@ func (s *Servico) alertarSemEmail(ctx context.Context, hoje time.Time) error {
 					AND e.parcela = p.numero AND e.status = 'enviado')
 			RETURNING v.id, p.numero, p.vencimento)
 		INSERT INTO alertas (venda_id, mensagem)
-		SELECT id, 'O e-mail com o link da parcela ' || numero || ' (vence em ' || to_char(vencimento, 'DD/MM/YYYY') ||
-			') não saiu até o vencimento. Confira a fila de e-mail e o endereço do comprador.' FROM marcadas`,
+		SELECT id, 'O e-mail com o link de pagamento da parcela ' || numero || ', que vence em ' ||
+			to_char(vencimento, 'DD/MM/YYYY') || ', não foi enviado a tempo, e o comprador pode não saber que precisa pagar. ' ||
+			'O que fazer: veja no topo da página de Alertas se o envio de e-mails está parado, confira o e-mail do ' ||
+			'comprador na venda e use "Novo link".' FROM marcadas`,
 		hoje, s.agora())
 	return err
 }

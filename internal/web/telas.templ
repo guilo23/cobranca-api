@@ -189,18 +189,18 @@ templ paginaLista(eventos []evento.Evento) {
 			if len(eventos) == 0 {
 				<p>Nenhum evento cadastrado.</p>
 			} else {
-				<table>
-					<thead>
-						<tr><th>Nome</th><th>Data</th><th>Pacote</th><th>Extra</th><th>Status</th></tr>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup">
+						<tr role="row"><th scope="col" role="columnheader">Nome</th><th scope="col" role="columnheader">Data</th><th scope="col" role="columnheader">Pacote</th><th scope="col" role="columnheader">Extra</th><th scope="col" role="columnheader">Status</th></tr>
 					</thead>
-					<tbody>
+					<tbody role="rowgroup">
 						for _, e := range eventos {
-							<tr>
-								<td><a href={ templ.SafeURL(caminho(e.ID, "")) }>{ e.Nome }</a></td>
-								<td>{ dataBR(e) }</td>
-								<td>{ pacoteBR(e) }</td>
-								<td>{ reaisOuTraco(e.PrecoExtraCentavos) }</td>
-								<td><span class={ "selo", string(e.Status) }>{ string(e.Status) }</span></td>
+							<tr role="row">
+								<td role="cell" data-rotulo="Nome"><a href={ templ.SafeURL(caminho(e.ID, "")) }>{ e.Nome }</a></td>
+								<td role="cell" data-rotulo="Data">{ dataBR(e) }</td>
+								<td role="cell" data-rotulo="Pacote">{ pacoteBR(e) }</td>
+								<td role="cell" data-rotulo="Extra">{ reaisOuTraco(e.PrecoExtraCentavos) }</td>
+								<td role="cell" data-rotulo="Status"><span class={ "selo", string(e.Status) }>{ string(e.Status) }</span></td>
 							</tr>
 						}
 					</tbody>
@@ -213,22 +213,14 @@ templ paginaLista(eventos []evento.Evento) {
 templ campo(rotulo, nome, tipo, valor, dica string, erros evento.Erros) {
 	<label>
 		{ rotulo }
-		<input type={ tipo } name={ nome } value={ valor } placeholder={ dica }/>
-		@erroDoCampo(nome, erros)
+		<input type={ tipo } name={ nome } value={ valor } placeholder={ dica } { ligar(nome, "", erros)... }/>
+		@erroLigado(nome, erros)
 	</label>
-}
-
-templ erroDoCampo(nome string, erros evento.Erros) {
-	if erros[nome] != "" {
-		<span class="erro">{ erros[nome] }</span>
-	}
 }
 
 templ formulario(acao, botao string, f evento.Formulario, erros evento.Erros) {
 	<form class="cartao" method="post" action={ templ.SafeURL(acao) }>
-		if len(erros) > 0 {
-			<p class="erro" role="alert">Não foi possível concluir. Confira os campos marcados.</p>
-		}
+		@resumoDeErros(erros["geral"], errosRotulados(erros, camposDoEvento...))
 		@campo("Nome", "nome", "text", f.Nome, "", erros)
 		<label>
 			Descrição
@@ -278,7 +270,7 @@ func periodoBR(e evento.Evento) string {
 
 // paginaEvento é a visão geral do evento: dados só para leitura, os botões e o
 // resumo de ocupação e valores.
-templ paginaEvento(e evento.Evento, resumo visao.Resumo, pdfsAntigos int, rc recados) {
+templ paginaEvento(e evento.Evento, resumo visao.Resumo, recebido periodo, pdfsAntigos int, rc recados) {
 	@painel(e.Nome) {
 		@mostrarRecados(rc)
 		@avisoDePDFsAntigos(e.ID, pdfsAntigos)
@@ -305,10 +297,10 @@ templ paginaEvento(e evento.Evento, resumo visao.Resumo, pdfsAntigos int, rc rec
 				}
 				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/links")) }>Histórico de links</a>
 				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/editar")) }>Editar evento</a>
-				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/lista-da-portaria")) }>Lista da portaria (PDF)</a>
+				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/lista-da-portaria")) }>Lista (PDF)</a>
 				if e.Status == evento.Publicado {
 					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/rascunho")) }>
-						<button class="secundario" type="submit">Voltar para rascunho</button>
+						<button class="secundario" type="submit">Despublicar</button>
 					</form>
 				} else {
 					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/publicar")) }>
@@ -321,6 +313,7 @@ templ paginaEvento(e evento.Evento, resumo visao.Resumo, pdfsAntigos int, rc rec
 			}
 		</section>
 		@resumoDoEvento(resumo)
+		@recebidoPorDia(recebido)
 		@scriptDosGraficos()
 	}
 }

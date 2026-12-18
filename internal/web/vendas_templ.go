@@ -589,7 +589,7 @@ func paginaCobrancas(semTitulares, semPagamento, bloqueadas []aprovacao.Resumo, 
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\"><button type=\"submit\">Novo link de pagamento</button></form><a class=\"botao perigo\" href=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\"><button type=\"submit\">Novo link</button></form><a class=\"botao perigo\" href=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -723,7 +723,7 @@ func paginaExpirar(v aprovacao.Resumo) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\"><button class=\"perigo\" type=\"submit\">Confirmar expiração</button></form><a href=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\"><button class=\"perigo\" type=\"submit\">Expirar</button></form><a href=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -810,7 +810,7 @@ func paginaCancelar(v aprovacao.Resumo) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\"><label>Motivo (fica registrado na venda) <textarea name=\"motivo\" required maxlength=\"500\" rows=\"3\"></textarea></label><div class=\"acoes\"><button class=\"perigo\" type=\"submit\">Confirmar cancelamento</button> <a href=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\"><label>Motivo (fica registrado na venda) <textarea name=\"motivo\" required maxlength=\"500\" rows=\"3\"></textarea></label><div class=\"acoes\"><button class=\"perigo\" type=\"submit\">Cancelar venda</button> <a href=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

@@ -73,6 +73,7 @@ func TestIngressosPeloPainel(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "CPF inválido.") || !strings.Contains(corpo, `value="123"`) {
 		t.Fatalf("CPF inválido: %d", resp.StatusCode)
 	}
+	conferirErroLigado(t, corpo, "cpf")
 	a.postar(t, titulares[1], url.Values{"nome": {"Bia Souza"}, "cpf": {"111.444.777-35"}})
 	if resp, _ = a.pedir(t, "GET", pdfs[1], nil); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("PDF invalidado: %d", resp.StatusCode)

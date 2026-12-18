@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -87,11 +88,18 @@ type pego struct {
 }
 
 // refazer diz ao admin como mandar de novo um e-mail que falhou.
+// refazer diz, com o nome do botão, como mandar o e-mail de novo.
 func (e pego) refazer() string {
-	if e.tipo == Ingresso {
-		return "reenvie os ingressos da venda"
+	switch e.tipo {
+	case Ingresso:
+		return "use \"Reenviar ingressos\" na venda"
+	case Formulario:
+		return "use \"Reenviar link\" na venda"
+	case Pagamento:
+		return "use \"Novo link\" na venda"
+	default:
+		return "avise o comprador por outro meio, como telefone ou WhatsApp"
 	}
-	return "gere o link de novo"
 }
 
 // Processar envia os e-mails prontos, um por vez, até a fila esvaziar ou
@@ -240,23 +248,33 @@ func (f *Fila) registrar(ctx context.Context, e pego, errEnvio error) error {
 			ate = agora.Add(esperaCota)
 		}
 		return f.pausar(ctx, e, ate, motivoCota, fmt.Sprintf(
-			"Limite de envio do Gmail atingido. O envio de e-mails está pausado até %s; os e-mails continuam na fila.",
+			"O Gmail chegou ao limite de e-mails por dia. Os envios estão pausados até %s e continuam na fila; "+
+				"depois disso saem sozinhos. Não é preciso fazer nada.",
 			ate.In(evento.Fuso).Format("02/01 15:04")))
 
 	case errors.Is(errEnvio, ErrAutorizacao):
 		return f.pausar(ctx, e, agora.Add(esperaAutorizacao), motivoAutorizacao,
-			"O Gmail recusou a autorização. O envio de e-mails está parado e será tentado de novo a cada hora. "+
-				"Gere outro GMAIL_REFRESH_TOKEN com o comando autorizar-gmail.")
+			"O Gmail parou de aceitar os e-mails do sistema: a permissão de envio venceu ou foi retirada. Nenhum e-mail "+
+				"está saindo; eles esperam na fila, e o sistema tenta de novo a cada hora. O que fazer: peça ao responsável "+
+				"técnico para renovar a permissão do Gmail.")
 
-	case errors.Is(errEnvio, ErrRecusado), errors.Is(errEnvio, errMontar):
+	case errors.Is(errEnvio, errMontar):
+		slog.Warn("e-mail não montado", "email", e.id, "venda", e.vendaID, "erro", errEnvio)
+		motivo := strings.TrimPrefix(errEnvio.Error(), errMontar.Error()+": ")
+		return f.falhou(ctx, e, errEnvio, fmt.Sprintf(
+			"O e-mail para %s não pôde ser preparado porque %s. O que fazer: corrija isso e depois %s.", e.para, motivo, e.refazer()))
+
+	case errors.Is(errEnvio, ErrRecusado):
 		slog.Warn("e-mail recusado", "email", e.id, "venda", e.vendaID, "erro", errEnvio)
 		return f.falhou(ctx, e, errEnvio, fmt.Sprintf(
-			"O e-mail para %s não pôde ser enviado: %v. Confira o endereço e %s.", e.para, errEnvio, e.refazer()))
+			"O e-mail para %s não foi entregue: o Gmail recusou o envio, e o endereço pode estar errado. O que fazer: "+
+				"confira o endereço com o comprador, use \"Corrigir e-mail\" se precisar e depois %s.", e.para, e.refazer()))
 
 	case e.tentativas >= maxTentativas:
 		slog.Warn("e-mail desistido", "email", e.id, "venda", e.vendaID, "erro", errEnvio)
 		return f.falhou(ctx, e, errEnvio, fmt.Sprintf(
-			"O e-mail para %s falhou %d vezes e saiu da fila: %v. Para tentar outra vez, %s.", e.para, e.tentativas, errEnvio, e.refazer()))
+			"O e-mail para %s não foi entregue depois de %d tentativas e saiu da fila. O que fazer: confira o endereço "+
+				"e %s.", e.para, e.tentativas, e.refazer()))
 	}
 
 	// Falha temporária ou resultado desconhecido: sai de novo, com o mesmo link.

@@ -243,7 +243,7 @@ func TestAlertaQuandoOEmailNaoSaiAteOVencimento(t *testing.T) {
 	a.em(dia(2030, 2, 10))
 	a.processar()
 	a.processar()
-	quer := "O e-mail com o link da parcela 2 (vence em 10/02/2030) não saiu até o vencimento."
+	quer := "O e-mail com o link de pagamento da parcela 2, que vence em 10/02/2030, não foi enviado a tempo"
 	if got := a.texto("SELECT string_agg(venda_id || ': ' || mensagem, ' | ') FROM alertas"); !strings.HasPrefix(got,
 		strconv.FormatInt(semEnvio, 10)+": "+quer) || strings.Count(got, "|") != 0 {
 		t.Fatalf("alertas = %s", got)
@@ -409,7 +409,7 @@ func TestRecuperaDepoisDeDiasParado(t *testing.T) {
 		WHERE tipo = 'pagamento' AND parcela > 1`); got != "2:pendente 3:pendente" {
 		t.Fatalf("e-mails = %s", got)
 	}
-	if n := strings.Count(a.alertas(), "não saiu até o vencimento"); n != 1 {
+	if n := strings.Count(a.alertas(), "não foi enviado a tempo"); n != 1 {
 		t.Fatalf("alertas = %s", a.alertas())
 	}
 	// 3333 + 2% (66,66) + 23 dias de 1% ao mês (25,55) = 3425,21 → 3426

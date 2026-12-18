@@ -173,6 +173,10 @@ func TestFluxoDeEvento(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(corpo, "Informe o nome.") || !strings.Contains(corpo, `value="abc"`) {
 		t.Fatalf("inválido: %d", resp.StatusCode)
 	}
+	conferirErroLigado(t, corpo, "nome", "preco_pacote")
+	if !strings.Contains(corpo, ">Nome: Informe o nome.</a>") {
+		t.Error("resumo não diz de qual campo é o erro")
+	}
 
 	resp, _ = a.pedir(t, "POST", "/eventos", url.Values{"nome": {"<script>x</script>"}})
 	rota := resp.Header.Get("Location")
@@ -229,7 +233,7 @@ func TestFluxoDeEvento(t *testing.T) {
 		}
 	}
 	_, corpo = a.pedir(t, "GET", rota, nil)
-	for _, quer := range []string{`href="` + rota + `/links/novo"`, "R$ 100,00 (1 ingresso)", "R$ 50,00", "Voltar para rascunho"} {
+	for _, quer := range []string{`href="` + rota + `/links/novo"`, "R$ 100,00 (1 ingresso)", "R$ 50,00", ">Despublicar</button>"} {
 		if !strings.Contains(corpo, quer) {
 			t.Errorf("visão geral do publicado sem %q", quer)
 		}

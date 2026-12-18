@@ -71,7 +71,7 @@ func (c *HTTP) chamar(ctx context.Context, metodo, caminho string, corpo, respos
 	}
 	if resp.StatusCode >= 300 {
 		slog.Warn("PagBank recusou", "caminho", caminho, "status", resp.StatusCode, "corpo", string(b))
-		return Erro(fmt.Sprintf("O PagBank recusou a operação (HTTP %d)%s.", resp.StatusCode, motivoDaRecusa(b)))
+		return Erro("O PagBank não aceitou o pedido" + motivoDaRecusa(b) + ".")
 	}
 	if r, ok := resposta.(*[]byte); ok {
 		*r = b
@@ -200,13 +200,17 @@ func (c *HTTP) InativarCheckout(ctx context.Context, id string) error {
 	return c.chamar(ctx, http.MethodPost, "/checkouts/"+url.PathEscape(id)+"/inactivate", nil, nil)
 }
 
-// motivosConhecidos traduz as recusas que dependem de quem opera o painel.
+// MotivoEmailDaConta: o PagBank não aceita comprador com o e-mail da conta.
+const MotivoEmailDaConta = "o e-mail do comprador é o mesmo da conta PagBank, e o PagBank não aceita isso"
+
+// motivosConhecidos traduz as recusas que quem opera o painel resolve.
 var motivosConhecidos = map[string]string{
-	"40002 customer.email": "o e-mail do comprador não pode ser o mesmo da conta PagBank",
+	"40002 customer.email": MotivoEmailDaConta,
 }
 
 // motivoDaRecusa resume o corpo de erro do PagBank (error_messages) como
 // ": motivo; motivo", para o painel; vazio se o corpo não seguir o formato.
+// O que não está traduzido vai como detalhe, em inglês, para o suporte.
 func motivoDaRecusa(corpo []byte) string {
 	var r struct {
 		Erros []struct {
@@ -229,7 +233,7 @@ func motivoDaRecusa(corpo []byte) string {
 			m = e.Parametro + ": " + m
 		}
 		if m = strings.TrimSpace(strings.Trim(m, ":")); m != "" {
-			motivos = append(motivos, m)
+			motivos = append(motivos, "o PagBank não explicou em português (detalhe para o suporte: "+m+")")
 		}
 	}
 	if len(motivos) == 0 {

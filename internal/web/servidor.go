@@ -456,7 +456,13 @@ func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaEvento(e, resumo, antigos, s.lerRecados(r)))
+	recebido := lerPeriodo(r, time.Now())
+	recebido.Acao = caminho(e.ID, "")
+	if err := recebido.carregar(r.Context(), s.visao, e.ID); err != nil {
+		falha(w, r, err)
+		return
+	}
+	render(w, r, http.StatusOK, paginaEvento(e, resumo, recebido, antigos, s.lerRecados(r)))
 }
 
 func (s *Servidor) telaEditarEvento(w http.ResponseWriter, r *http.Request) {

@@ -250,8 +250,12 @@ const alertaRecusa = "pagbank_recusou"
 // alertarRecusa avisa o painel de que o comprador não consegue pagar. Enquanto
 // o alerta estiver em aberto, novas recusas da mesma venda não o repetem.
 func alertarRecusa(ctx context.Context, tx pgx.Tx, p dadosDaParcela, recusa pagbank.Erro) error {
-	msg := fmt.Sprintf("O comprador não conseguiu pagar a parcela %d de %d. %s Corrija o que for preciso na venda "+
-		"(por exemplo, Corrigir e-mail reenvia o link) e avise o comprador.", p.numero, p.total, recusa.Error())
+	fazer := "O que fazer: confira os dados do comprador na venda (nome, CPF e e-mail), corrija o que estiver errado " +
+		"e avise o comprador. Se estiver tudo certo, fale com o suporte técnico."
+	if strings.Contains(recusa.Error(), pagbank.MotivoEmailDaConta) {
+		fazer = "O que fazer: use \"Corrigir e-mail\" na venda para trocar o endereço; o comprador recebe um link novo."
+	}
+	msg := fmt.Sprintf("O pagamento da parcela %d de %d não pôde ser gerado. %s %s", p.numero, p.total, recusa.Error(), fazer)
 	_, err := tx.Exec(ctx, `INSERT INTO alertas (venda_id, mensagem, tipo) VALUES ($1, $2, $3)
 		ON CONFLICT (venda_id, tipo) WHERE resolvido_em IS NULL AND tipo IS NOT NULL DO NOTHING`,
 		p.vendaID, msg, alertaRecusa)

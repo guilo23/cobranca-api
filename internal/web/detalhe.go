@@ -52,6 +52,7 @@ type telaGeral struct {
 	Alertas    []visao.Alerta
 	Fila       email.Situacao
 	Agora      time.Time
+	Recebido   periodo
 }
 
 // telaInicial é a visão geral do admin; a portaria vai para o leitor.
@@ -76,6 +77,12 @@ func (s *Servidor) telaInicial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t.Fila, err = email.ConsultarSituacao(ctx, s.pool); err != nil {
+		falha(w, r, err)
+		return
+	}
+	t.Recebido = lerPeriodo(r, t.Agora)
+	t.Recebido.Acao = "/"
+	if err = t.Recebido.carregar(ctx, s.visao, 0); err != nil {
 		falha(w, r, err)
 		return
 	}

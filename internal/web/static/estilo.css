@@ -119,6 +119,27 @@ tbody tr:last-child td { border-bottom: 0; }
 .selo.aguardando_titulares, .selo.aguardando_pagamento { background: var(--roxo-fundo); color: var(--roxo); }
 .selo.expirado, .selo.revogado, .selo.rejeitada, .selo.expirada, .selo.cancelada { background: var(--vermelho-fundo); color: var(--vermelho); }
 
+/* Só para leitores de tela. */
+.oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* No celular, cada linha vira um cartão: o nome da coluna (data-rotulo) à
+   esquerda e o valor à direita; as ações, sem rótulo, no fim. */
+@media (max-width: 700px) {
+  table.cartoes, .cartoes tbody, .cartoes tr, .cartoes td { display: block; width: 100%; }
+  .cartoes thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cartoes tr { padding: 14px 0; border-bottom: 1px solid var(--linha); }
+  .cartoes tbody tr:first-child { padding-top: 0; }
+  .cartoes tbody tr:last-child { padding-bottom: 0; border-bottom: 0; }
+  .cartoes td { position: relative; min-height: 1.5em; padding: 4px 0 4px calc(min(36%, 140px) + 12px); border: 0; overflow-wrap: anywhere; }
+  .cartoes td::before { content: attr(data-rotulo); position: absolute; inset-inline-start: 0; inset-block-start: 6px; width: min(36%, 140px); font-size: .8125rem; color: var(--fraco); }
+  .cartoes td[data-rotulo=""] { padding: 10px 0 0; min-height: 0; }
+  .cartoes td[data-rotulo=""]:empty, .cartoes td[data-rotulo=""]:not(:has(*)) { display: none; }
+  .cartoes td[data-rotulo=""]::before { content: none; }
+  .cartoes .linha input { flex: 1 1 100%; }
+  /* Colunas que só valem na tela larga; o detalhe da venda as mostra. */
+  .cartoes .so-largo { display: none; }
+  .filtros label { flex-basis: 130px; }
+}
+
 /* ---------- Avisos ---------- */
 .erro { color: var(--vermelho); font-weight: 400; }
 .aviso, .alerta { border: 1px solid; border-radius: var(--raio-menor); padding: 12px 16px; margin: 0 0 16px; overflow-wrap: anywhere; }
@@ -245,6 +266,16 @@ legend { font-weight: 600; padding: 0 6px; }
 .f-pendente { fill: var(--f-pendente); }
 .f-a-receber { fill: var(--f-a-receber); }
 .f-livre { fill: var(--f-livre); }
+
+/* Recebido por dia: filtro de período, total e os valores de cada dia. */
+.periodo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 0 0 16px; }
+.periodo label { flex: 1 1 180px; }
+.total-do-periodo { display: flex; flex-direction: column; gap: 2px; margin: 0 0 12px; }
+.total-do-periodo span { color: var(--fraco); font-size: .9375rem; }
+.total-do-periodo strong { font-size: 1.5rem; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+details { margin: 12px 0; }
+summary { cursor: pointer; min-height: 32px; color: var(--texto); text-decoration: underline; text-decoration-color: var(--borda-campo); text-underline-offset: 3px; }
+details[open] > summary { margin-bottom: 8px; }
 
 /* ---------- Portaria: uma coluna, para celular ---------- */
 .portaria { margin: 0 auto; max-width: 560px; padding: 16px; }

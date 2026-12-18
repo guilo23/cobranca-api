@@ -383,7 +383,7 @@ func TestFalhaDeAutorizacaoAlertaETentaACadaHora(t *testing.T) {
 	a.caixa.Falhar(email.ErrAutorizacao, email.ErrAutorizacao)
 	a.processar()
 	al := a.alertas()
-	if len(al) != 1 || !strings.Contains(al[0], "autorizar-gmail") {
+	if len(al) != 1 || !strings.Contains(al[0], "renovar a permissão do Gmail") {
 		t.Fatalf("alertas: %v", al)
 	}
 	a.agora = a.agora.Add(59 * time.Minute)

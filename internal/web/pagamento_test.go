@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guilo23/cobranca-api/internal/pagbank"
 	"github.com/guilo23/cobranca-api/internal/pagbank/falso"
 )
 
@@ -131,7 +132,7 @@ func TestCartaoRedirecionaParaOCheckout(t *testing.T) {
 
 func TestRecusaDoPagBankAvisaCompradorEPainel(t *testing.T) {
 	pb := falso.Novo()
-	pb.Recusar = "O PagBank recusou a operação (HTTP 400): o e-mail do comprador não pode ser o mesmo da conta PagBank."
+	pb.Recusar = "O PagBank não aceitou o pedido: " + pagbank.MotivoEmailDaConta + "."
 	a, venda := montarVenda(t, Opcoes{MostrarLinks: true, PagBank: pb})
 	a.entrar(t)
 	formulario := a.aprovar(t, venda)
@@ -144,7 +145,7 @@ func TestRecusaDoPagBankAvisaCompradorEPainel(t *testing.T) {
 		!strings.Contains(corpo, "Já avisamos quem atende você") || strings.Contains(corpo, "e-mail do comprador") {
 		t.Fatalf("página do comprador: %d", resp.StatusCode)
 	}
-	if _, corpo = a.pedir(t, "GET", "/alertas", nil); !strings.Contains(corpo, "o e-mail do comprador não pode ser o mesmo da conta PagBank") {
+	if _, corpo = a.pedir(t, "GET", "/alertas", nil); !strings.Contains(corpo, "o e-mail do comprador é o mesmo da conta PagBank") {
 		t.Fatal("alerta fora do painel")
 	}
 }

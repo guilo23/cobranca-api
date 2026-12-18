@@ -219,7 +219,7 @@ templ paginaGeral(t telaGeral) {
 	@painel("Visão geral") {
 		if t.Fila.Pausada(t.Agora) {
 			<p class="erro alerta" role="alert">
-				O envio de e-mails está pausado até { quando(*t.Fila.PausadaAte) }. <a href="/alertas">Ver o motivo</a>
+				Os e-mails do sistema não estão saindo até { quando(*t.Fila.PausadaAte) }. <a href="/alertas">Ver o motivo e o que fazer</a>
 			</p>
 		}
 		<div class="numeros">
@@ -236,6 +236,7 @@ templ paginaGeral(t telaGeral) {
 				@cartaoDeBarras("Recebido e a receber", graficoDosEventos("barras", "Recebido e a receber em cada evento", true, t.Eventos, valores))
 			</div>
 		}
+		@recebidoPorDia(t.Recebido)
 		<h2>Próximos eventos</h2>
 		if len(t.Eventos) == 0 {
 			<div class="cartao"><p>Nenhum evento publicado por vir. <a href="/eventos">Ver os eventos</a></p></div>
@@ -304,34 +305,34 @@ templ paginaInadimplentes(lista []visao.Inadimplente) {
 			if len(lista) == 0 {
 				<p>Nenhuma venda com parcela em atraso.</p>
 			} else {
-				<table>
-					<thead>
-						<tr><th>Venda</th><th>Comprador</th><th>Evento</th><th>Parcela mais antiga</th><th>Atraso</th><th>Deve hoje</th><th>Cancela em</th></tr>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup">
+						<tr role="row"><th scope="col" role="columnheader">Venda</th><th scope="col" role="columnheader">Comprador</th><th scope="col" role="columnheader">Evento</th><th scope="col" role="columnheader">Parcela mais antiga</th><th scope="col" role="columnheader">Atraso</th><th scope="col" role="columnheader">Deve hoje</th><th scope="col" role="columnheader">Cancela em</th></tr>
 					</thead>
-					<tbody>
+					<tbody role="rowgroup">
 						for _, i := range lista {
-							<tr>
-								<td><a href={ templ.SafeURL(rotaVenda(i.VendaID, "")) }>#{ idTexto(i.VendaID) }</a></td>
-								<td>
+							<tr role="row">
+								<td role="cell" data-rotulo="Venda"><a href={ templ.SafeURL(rotaVenda(i.VendaID, "")) }>#{ idTexto(i.VendaID) }</a></td>
+								<td role="cell" data-rotulo="Comprador">
 									{ i.Comprador }
 									<br/>
 									<small>{ i.Email } · { i.Telefone }</small>
 								</td>
-								<td><a href={ templ.SafeURL(caminho(i.EventoID, "")) }>{ i.Evento }</a></td>
-								<td>
+								<td role="cell" data-rotulo="Evento"><a href={ templ.SafeURL(caminho(i.EventoID, "")) }>{ i.Evento }</a></td>
+								<td role="cell" data-rotulo="Parcela mais antiga">
 									{ strconv.Itoa(i.Numero) }ª, venceu em { dia(i.Vencimento) }
 									if i.Parcelas > 1 {
 										<br/>
 										<small>{ strconv.Itoa(i.Parcelas) } parcelas em atraso</small>
 									}
 								</td>
-								<td>{ diasTexto(i.Dias) }</td>
-								<td>
+								<td role="cell" data-rotulo="Atraso">{ diasTexto(i.Dias) }</td>
+								<td role="cell" data-rotulo="Deve hoje">
 									{ dinheiro.Reais(i.DevidoCentavos) }
 									<br/>
 									<small>{ dinheiro.Reais(i.EncargosCentavos()) } de multa e juros</small>
 								</td>
-								<td>{ dia(i.CancelaEm) }</td>
+								<td role="cell" data-rotulo="Cancela em">{ dia(i.CancelaEm) }</td>
 							</tr>
 						}
 					</tbody>
@@ -340,4 +341,59 @@ templ paginaInadimplentes(lista []visao.Inadimplente) {
 			}
 		</div>
 	}
+}
+
+// recebidoPorDia é o gráfico de barras do recebido em cada dia, com o filtro
+// de período. Os números ficam também em HTML, para ler sem o gráfico.
+templ recebidoPorDia(p periodo) {
+	<section class="cartao" id="recebido">
+		<h2>Recebido por dia</h2>
+		<form class="periodo" method="get" action={ templ.SafeURL(p.Acao + "#recebido") }>
+			<label>
+				De
+				<input type="date" name="de" value={ p.De.Format(time.DateOnly) } required/>
+			</label>
+			<label>
+				Até
+				<input type="date" name="ate" value={ p.Ate.Format(time.DateOnly) } required/>
+			</label>
+			<button class="secundario" type="submit">Ver período</button>
+		</form>
+		if p.Aviso != "" {
+			<p class="validade">
+				@icone("circle-alert")
+				<small>{ p.Aviso }</small>
+			</p>
+		}
+		<p class="total-do-periodo">
+			<span>Total de { dia(p.De) } a { dia(p.Ate) }</span>
+			<strong>{ dinheiro.Reais(p.Total) }</strong>
+		</p>
+		<figure class="grafico" hidden data-grafico={ templ.JSONString(p.grafico()) }>
+			<div class="tela-do-grafico"></div>
+		</figure>
+		if p.Recebeu == 0 {
+			<p>Nenhum valor recebido no período.</p>
+		} else {
+			<details>
+				<summary>Ver o valor de cada dia</summary>
+				<table class="cartoes" role="table">
+					<thead role="rowgroup">
+						<tr role="row"><th scope="col" role="columnheader">Dia</th><th scope="col" role="columnheader">Recebido</th></tr>
+					</thead>
+					<tbody role="rowgroup">
+						for _, d := range p.Dias {
+							if d.RecebidoCentavos != 0 {
+								<tr role="row">
+									<td role="cell" data-rotulo="Dia">{ dia(d.Data) }</td>
+									<td role="cell" data-rotulo="Recebido">{ reaisDoDia(d) }</td>
+								</tr>
+							}
+						}
+					</tbody>
+				</table>
+			</details>
+		}
+		<p><small>Sem os juros do cartão, que ficam com o PagBank. O que foi devolvido ao comprador é descontado no dia do pagamento.</small></p>
+	</section>
 }

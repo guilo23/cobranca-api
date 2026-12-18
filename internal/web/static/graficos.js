@@ -76,6 +76,30 @@
     };
   }
 
+  // Uma coluna por dia: o recebido no período escolhido.
+  function dias(g) {
+    const s = g.series[0];
+    return {
+      type: 'bar',
+      data: {
+        labels: g.rotulos,
+        datasets: [{ label: s.nome, data: s.valores, backgroundColor: cor(s.cor), borderRadius: 3, maxBarThickness: 28 }],
+      },
+      options: {
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { border: { display: false }, grid: { display: false }, ticks: { autoSkip: true, maxRotation: 0, maxTicksLimit: 8 } },
+          y: {
+            beginAtZero: true, border: { display: false }, grid: { color: cor('linha') },
+            ticks: { maxTicksLimit: 5, callback: function (v) { return reaisCurto.format(v / 100); } },
+          },
+        },
+        plugins: { tooltip: { callbacks: { label: function (c) { return ' ' + texto(g, c.raw); } } } },
+      },
+    };
+  }
+
   document.querySelectorAll('[data-grafico]').forEach(function (figura) {
     const g = JSON.parse(figura.dataset.grafico);
     const tela = figura.querySelector('.tela-do-grafico');
@@ -84,12 +108,12 @@
     canvas.setAttribute('aria-label', g.titulo);
     const reserva = tela.querySelector('.barra');
     if (reserva) reserva.remove();
-    tela.style.height = g.tipo === 'rosca' ? '180px' : 44 + 46 * g.rotulos.length + 'px';
+    tela.style.height = g.tipo === 'rosca' ? '180px' : g.tipo === 'dias' ? '220px' : 44 + 46 * g.rotulos.length + 'px';
     tela.prepend(canvas);
     const centro = tela.querySelector('.centro');
     if (centro) centro.hidden = false;
     const bloco = figura.closest('[hidden]'); // os que só existem com script
     if (bloco) bloco.hidden = false;
-    new Chart(canvas, g.tipo === 'rosca' ? rosca(g) : barras(g));
+    new Chart(canvas, g.tipo === 'rosca' ? rosca(g) : g.tipo === 'dias' ? dias(g) : barras(g));
   });
 })();

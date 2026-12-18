@@ -554,7 +554,7 @@ func TestEventoSemDataAlertaEmVezDeEnviar(t *testing.T) {
 	a.exec("UPDATE eventos SET status = 'rascunho', data = NULL")
 	a.pagar(link)
 	a.entregar()
-	if got := a.alertas(); !strings.Contains(got, "sem data ou local") || !strings.Contains(got, "reenvie os ingressos") {
+	if got := a.alertas(); !strings.Contains(got, "sem data ou local") || !strings.Contains(got, `use "Reenviar ingressos" na venda`) {
 		t.Fatalf("alertas = %s", got)
 	}
 }

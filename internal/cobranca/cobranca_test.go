@@ -263,10 +263,10 @@ func TestTimeoutDeixaOrfaoMasNaoDuplicaAParcela(t *testing.T) {
 	if got := a.texto(`SELECT count(*) || ':' || count(quitada_em) FROM parcelas`); got != "1:1" {
 		t.Fatalf("parcelas = %s", got)
 	}
-	if got := a.pagamentos(); got != "10000:true: | 10000:false:a parcela já estava quitada" {
+	if got := a.pagamentos(); got != "10000:true: | 10000:false:a parcela já estava paga" {
 		t.Fatalf("pagamentos = %s", got)
 	}
-	if a.status(id) != "paga" || !strings.Contains(a.alertas(), "não quitou: a parcela já estava quitada") {
+	if a.status(id) != "paga" || !strings.Contains(a.alertas(), "não foi aceito automaticamente porque a parcela já estava paga") {
 		t.Fatalf("status = %s, alertas = %s", a.status(id), a.alertas())
 	}
 	// O órfão ficou identificado pelo reference_id.
@@ -306,7 +306,7 @@ func TestWebhookRepetidoOuForaDeOrdem(t *testing.T) {
 	if got := a.texto("SELECT devolvido_centavos::text FROM pagamentos"); got != "10000" {
 		t.Fatalf("devolvido = %s", got)
 	}
-	if a.status(id) != "paga" || strings.Count(a.alertas(), "devolução") != 1 {
+	if a.status(id) != "paga" || strings.Count(a.alertas(), "O PagBank devolveu") != 1 {
 		t.Fatalf("status = %s, alertas = %s", a.status(id), a.alertas())
 	}
 
@@ -386,10 +386,10 @@ func TestQRVencidoPagoNaoQuitaEAlerta(t *testing.T) {
 	// Pago às 00:10 do dia seguinte, depois da validade.
 	a.em(inicio.Add(16 * time.Hour))
 	a.conciliar(a.pb.Pagar(a.ultimoPedido().ID, inicio.Add(14*time.Hour+10*time.Minute)))
-	if got := a.pagamentos(); got != "10000:false:o QR foi pago depois da validade" {
+	if got := a.pagamentos(); got != "10000:false:o comprador pagou o código Pix depois de ele vencer" {
 		t.Fatalf("pagamentos = %s", got)
 	}
-	if a.status(id) != "aguardando_pagamento" || !strings.Contains(a.alertas(), "Decida entre quitar e devolver") {
+	if a.status(id) != "aguardando_pagamento" || !strings.Contains(a.alertas(), "escolha entre aceitar o pagamento como está") {
 		t.Fatalf("status = %s, alertas = %s", a.status(id), a.alertas())
 	}
 	if d := a.pagar(token); d.Quitada {
@@ -576,7 +576,7 @@ func TestRecusaDoPagBankAlertaUmaVezPorVenda(t *testing.T) {
 	a := montar(t)
 	ctx := context.Background()
 	vendaID, token := a.venda("pix", 1, 1)
-	a.pb.Recusar = pagbank.Erro("O PagBank recusou a operação (HTTP 400): o e-mail do comprador não pode ser o mesmo da conta PagBank.")
+	a.pb.Recusar = pagbank.Erro("O PagBank não aceitou o pedido: " + pagbank.MotivoEmailDaConta + ".")
 	tentar := func(token string) {
 		t.Helper()
 		if _, err := a.svc.Pagar(ctx, token); !errors.Is(err, cobranca.ErrRecusado) || !errors.Is(err, a.pb.Recusar) {
@@ -590,7 +590,8 @@ func TestRecusaDoPagBankAlertaUmaVezPorVenda(t *testing.T) {
 	// O comprador recarrega a página: um só alerta, com o motivo.
 	tentar(token)
 	tentar(token)
-	if abertos(vendaID) != "1" || !strings.Contains(a.alertas(), "parcela 1 de 1. O PagBank recusou a operação (HTTP 400): o e-mail do comprador") {
+	if abertos(vendaID) != "1" || !strings.Contains(a.alertas(), "parcela 1 de 1 não pôde ser gerado. O PagBank não aceitou o pedido: o e-mail do comprador é o mesmo da conta PagBank") ||
+		!strings.Contains(a.alertas(), `use "Corrigir e-mail" na venda`) {
 		t.Fatalf("alertas: %s", a.alertas())
 	}
 	if a.texto("SELECT count(*)::text FROM pedidos_pagbank WHERE falha IS NOT NULL") != "2" {

@@ -26,11 +26,11 @@ func TestAcoesSobreOPagamento(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, corpo = a.pedir(t, "GET", venda, nil)
-	conter(t, corpo, true, "não quitou: o QR foi pago depois da validade", "/pagamentos/1/quitar", "/pagamentos/1/reembolso",
-		`name="parcela" value="1"`, "Marcar como resolvido")
+	conter(t, corpo, true, "não quitou: o comprador pagou o código Pix depois de ele vencer", "/pagamentos/1/quitar", "/pagamentos/1/reembolso",
+		`name="parcela" value="1"`, ">Resolver</button>")
 
 	_, corpo = a.pedir(t, "GET", "/pagamentos/1/quitar", nil)
-	conter(t, corpo, true, "Confirmar e quitar", "R$ 200,00")
+	conter(t, corpo, true, ">Aceitar pagamento</button>", "R$ 200,00")
 	if a.status(t) != "aguardando_pagamento" {
 		t.Fatal("a tela de confirmação já quitou")
 	}
@@ -43,15 +43,15 @@ func TestAcoesSobreOPagamento(t *testing.T) {
 
 	// Alerta: some dos abertos e fica nos resolvidos, com quem resolveu.
 	_, corpo = a.pedir(t, "GET", "/", nil)
-	conter(t, corpo, true, "Decida entre quitar e devolver")
+	conter(t, corpo, true, "escolha entre aceitar o pagamento como está")
 	corpo = a.postar(t, "/alertas/1/resolver", url.Values{"voltar": {"venda"}})
 	conter(t, corpo, true, "Alerta resolvido.", "resolvido em", "Venda #1")
 	for _, rota := range []string{"/", "/alertas"} {
 		_, corpo = a.pedir(t, "GET", rota, nil)
-		conter(t, corpo, false, "Decida entre quitar e devolver")
+		conter(t, corpo, false, "escolha entre aceitar o pagamento como está")
 	}
 	_, corpo = a.pedir(t, "GET", "/alertas?resolvidos=sim", nil)
-	conter(t, corpo, true, "Decida entre quitar e devolver", "por Admin")
+	conter(t, corpo, true, "escolha entre aceitar o pagamento como está", "por Admin")
 
 	// O pagamento foi simulado no futuro: traz para agora, para a devolução caber.
 	if _, err := a.pool.Exec(ctx, "UPDATE pagamentos SET pago_em = now() - interval '2 days'"); err != nil {
@@ -64,7 +64,8 @@ func TestAcoesSobreOPagamento(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("acima do pago: %d", resp.StatusCode)
 	}
-	conter(t, corpo, true, "ainda pode ter R$ 200,00", `value="200,01"`, "Acordo")
+	conter(t, corpo, true, "ainda pode ter R$ 200,00", `value="200,01"`, "Acordo", ">Valor devolvido: O pagamento foi de")
+	conferirErroLigado(t, corpo, "valor")
 	corpo = a.postar(t, "/pagamentos/1/reembolso", url.Values{"valor": {"50,00"}, "data": {hoje}, "motivo": {"Acordo"}})
 	conter(t, corpo, true, "Reembolso registrado.", "Reembolsos registrados", "R$ 50,00", "Motivo: Acordo")
 	_, corpo = a.pedir(t, "GET", "/eventos/1", nil)

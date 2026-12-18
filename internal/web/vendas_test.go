@@ -137,7 +137,7 @@ func TestFluxoDeAprovacaoEFormulario(t *testing.T) {
 	if _, corpo = a.pedir(t, "GET", "/cobrancas", nil); !strings.Contains(corpo, "Ana Compradora") {
 		t.Fatal("venda fora de cobranças")
 	}
-	if resp, corpo = a.pedir(t, "GET", venda+"/expirar", nil); resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Confirmar expiração") {
+	if resp, corpo = a.pedir(t, "GET", venda+"/expirar", nil); resp.StatusCode != http.StatusOK || !strings.Contains(corpo, ">Expirar</button>") {
 		t.Fatalf("confirmação: %d", resp.StatusCode)
 	}
 	if a.status(t) != "aguardando_pagamento" {
@@ -171,7 +171,7 @@ func TestCancelarVenda(t *testing.T) {
 		t.Fatal("venda ativa sem o botão Cancelar")
 	}
 	resp, corpo := a.pedir(t, "GET", venda+"/cancelar", nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Confirmar cancelamento") || a.status(t) != "pendente" {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, ">Cancelar venda</button>") || a.status(t) != "pendente" {
 		t.Fatalf("confirmação: %d, %s", resp.StatusCode, a.status(t))
 	}
 	if corpo = a.postar(t, venda+"/cancelar", url.Values{"motivo": {" "}}); !strings.Contains(corpo, "Informe o motivo do cancelamento.") ||
