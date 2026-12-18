@@ -156,8 +156,10 @@ usuarios, eventos, clientes, vendas, titulares, cobrancas, parcelas, pagamentos,
 ## Pendências externas
 - [x] Token de sandbox (12/12). Pix até R$ 100 é pago sozinho em segundos; o pedido e a cobrança trazem o `reference_id` enviado.
 - [ ] Conta PagBank de produção (do cliente) e chave Pix
-- [ ] Sandbox: QR vencido ainda pode ser pago (a doc diz que a cobrança Pix não paga é cancelada na validade)? Mínimo por QR? Nome do cabeçalho de idempotência (não documentado)?
-- [ ] Sandbox: o pedido criado pelo Checkout traz o `reference_id` do Checkout? O aviso do Checkout pago traz um id que `GET /orders` aceita (ADR 0013)? Formato do aviso de `CHARGEBACK` (não documentado): no estorno, o sandbox mandou também um aviso no formato antigo (`notificationCode=...&notificationType=transaction`), que é guardado e ignorado; o chargeback talvez chegue só nesse formato. Em produção, o aviso vem assinado?
+- [x] Sandbox, Pix (13/12): QR vencido não é pago; o PagBank cancela a cobrança na validade (ADR 0001 e 0014).
+- [ ] Sandbox, Pix: valor mínimo por QR e nome do cabeçalho de idempotência (não documentados).
+- [x] Sandbox, Checkout (12/12): o Checkout pago gera um pedido `ORDE_` com o nosso `reference_id`, e o id do aviso é aceito por `GET /orders/{id}` (ADR 0013). No sandbox os avisos não vêm assinados; o sistema só lê o id e consulta o pedido. No estorno chega também um aviso no formato antigo (`notificationCode=...&notificationType=transaction`), que é guardado e ignorado.
+- [ ] Formato do aviso de `CHARGEBACK` (não documentado; talvez chegue só no formato antigo) e se em produção os avisos vêm assinados. Só dá para conferir com a conta de produção.
 - [ ] Cartão: máximo de parcelas no Checkout e quem paga os juros (`INSTALLMENTS_LIMIT`, `INTEREST_FREE_INSTALLMENTS`). Enquanto isso, vale a configuração da conta PagBank: no sandbox, os juros são do comprador (3x de R$ 60,00 = R$ 64,24). O PagBank informa esses juros à parte (`amount.fees.buyer.interest.total`), e o sistema os desconta antes de comparar o valor pago com o cobrado.
 - [ ] PagBank: habilitar a notificação `CHARGEBACK`
 - [x] Gmail API testada com conta real (13/12): formulário e link de pagamento entregues, e o ingresso com o PDF em anexo; token inválido pausa a fila e alerta; reiniciar com o token novo retoma o envio.
