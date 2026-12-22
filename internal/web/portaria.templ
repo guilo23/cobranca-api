@@ -10,25 +10,56 @@ type resposta struct {
 	CPFErrado  bool // CPF digitado inválido: nem procurou
 }
 
-// cor da resposta: verde libera, amarelo pede o responsável, vermelho barra.
+// cor da resposta, lida de relance: verde cheio só depois do check-in (pode
+// entrar), azul pede para conferir o documento e confirmar, âmbar chama o
+// responsável e vermelho barra.
 func (r resposta) cor() string {
 	switch {
 	case r.Registrada:
-		return "registrada" // verde cheio: não se confunde com o liberado sem confirmar
+		return "registrada"
 	case r.CPFErrado:
-		return "amarelo"
-	case r.Entrada.Situacao == ingresso.Liberado && r.Entrada.NoPeriodo:
-		return "verde"
+		return "atencao"
+	case r.liberado():
+		return "confirmar"
 	case r.Entrada.Situacao == ingresso.Liberado, r.Entrada.Situacao == ingresso.Bloqueado:
-		return "amarelo"
+		return "atencao"
 	}
-	return "vermelho"
+	return "recusado"
+}
+
+// liberado diz se dá para confirmar a entrada agora.
+func (r resposta) liberado() bool {
+	return !r.Registrada && r.Entrada.Situacao == ingresso.Liberado && r.Entrada.NoPeriodo
+}
+
+// icone repete a cor em forma, para quem não distingue as cores.
+func (r resposta) icone() string {
+	switch r.cor() {
+	case "registrada":
+		return "circle-check"
+	case "confirmar":
+		return "id-card"
+	case "atencao":
+		if r.Entrada.Situacao == ingresso.Liberado {
+			return "clock"
+		}
+		return "triangle-alert"
+	}
+	return "circle-x"
+}
+
+// sinal é o que o leitor.js toca e vibra: "bom" quando dá para seguir.
+func (r resposta) sinal() string {
+	if c := r.cor(); c == "registrada" || c == "confirmar" {
+		return "bom"
+	}
+	return "ruim"
 }
 
 func (r resposta) titulo() string {
 	switch {
 	case r.Registrada:
-		return "✓ Entrada registrada"
+		return "Entrada registrada"
 	case r.CPFErrado:
 		return "CPF inválido"
 	}
@@ -76,17 +107,26 @@ func (r resposta) detalhe() string {
 
 templ portaria(titulo string, admin bool) {
 	@base(titulo) {
-		<header class="topo">
-			<strong>Portaria</strong>
-			<a href="/portaria">Eventos</a>
-			if admin {
-				<a href="/eventos">Painel</a>
-			}
+		<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+		<header class="topo cabecalho-portaria">
+			@marca()
+			<nav aria-label="Portaria">
+				<a href="/portaria">
+					@icone("scan-line")
+					Eventos
+				</a>
+				if admin {
+					<a href="/eventos">
+						@icone("layout-dashboard")
+						Painel
+					</a>
+				}
+			</nav>
 			<form method="post" action="/logout">
 				<button class="secundario" type="submit">Sair</button>
 			</form>
 		</header>
-		<main class="portaria">
+		<main class="portaria" id="conteudo" tabindex="-1">
 			{ children... }
 		</main>
 	}
@@ -126,7 +166,7 @@ templ paginaLeitor(e ingresso.EventoDaPortaria, admin bool, r *resposta) {
 		<form class="cartao" method="post" action={ templ.SafeURL(rotaPortaria(e.ID, "/consultar")) }>
 			<label>
 				Sem o QR? Busque pelo CPF do titular
-				<input type="text" name="cpf" required inputmode="numeric" maxlength="14" autocomplete="off"/>
+				<input type="text" id="cpf" name="cpf" required inputmode="numeric" maxlength="14" autocomplete="off"/>
 			</label>
 			<button type="submit">Buscar</button>
 		</form>
@@ -135,9 +175,14 @@ templ paginaLeitor(e ingresso.EventoDaPortaria, admin bool, r *resposta) {
 	}
 }
 
+// mostrarResposta põe o foco no botão principal (autofocus sem JavaScript;
+// com ele, o leitor.js faz o mesmo), para seguir só com o teclado.
 templ mostrarResposta(eventoID int64, r resposta) {
-	<section class={ "cartao", "resposta", r.cor() }>
-		<h2>{ r.titulo() }</h2>
+	<section class={ "cartao", "resposta", r.cor() } data-sinal={ r.sinal() } aria-labelledby="titulo-da-resposta">
+		<div class="sinal">
+			@icone(r.icone())
+			<h2 id="titulo-da-resposta">{ r.titulo() }</h2>
+		</div>
 		if r.Entrada.Titular != "" {
 			<p class="titular">
 				{ r.Entrada.Titular }
@@ -146,18 +191,20 @@ templ mostrarResposta(eventoID int64, r resposta) {
 			</p>
 		}
 		<p>{ r.detalhe() }</p>
-		if r.Via == ingresso.PorCPF && !r.Registrada && r.Entrada.Situacao == ingresso.Liberado && r.Entrada.NoPeriodo {
+		if r.Via == ingresso.PorCPF && r.liberado() {
 			<p><strong>Sem o QR, só libere com o documento na mão.</strong></p>
 		}
 		<div class="acoes">
-			if !r.Registrada && r.Entrada.Situacao == ingresso.Liberado && r.Entrada.NoPeriodo {
+			if r.liberado() {
 				<form method="post" action={ templ.SafeURL(rotaPortaria(eventoID, "/entrada")) }>
 					<input type="hidden" name="ingresso" value={ idTexto(r.Entrada.IngressoID) }/>
 					<input type="hidden" name="via" value={ string(r.Via) }/>
-					<button type="submit">Confirmar entrada</button>
+					<button type="submit" autofocus>Confirmar entrada</button>
 				</form>
+				<a class="botao secundario" data-proximo href={ templ.SafeURL(rotaPortaria(eventoID, "")) }>Ler o próximo</a>
+			} else {
+				<a class="botao secundario" data-proximo href={ templ.SafeURL(rotaPortaria(eventoID, "")) } autofocus>Ler o próximo</a>
 			}
-			<a class="botao secundario" data-proximo href={ templ.SafeURL(rotaPortaria(eventoID, "")) }>Ler o próximo</a>
 		</div>
 	</section>
 }

@@ -22,22 +22,75 @@
   let ignorarAte = 0;
 
   leitor.hidden = false;
+  leitor.classList.toggle('recolhido', !lendo);
 
   function mostrar(texto) { estado.textContent = texto; }
 
-  function retomar() {
+  // Bipe: o navegador só libera o som depois de um toque ou tecla na página,
+  // então a primeira leitura pode sair só com a vibração.
+  let som = null;
+  function liberarSom() {
+    const Contexto = window.AudioContext || window.webkitAudioContext;
+    if (!Contexto) return;
+    if (!som) som = new Contexto();
+    if (som.state === 'suspended') som.resume().catch(function () {});
+  }
+  document.addEventListener('pointerdown', liberarSom, { capture: true });
+  document.addEventListener('keydown', liberarSom, { capture: true });
+
+  function tocar(notas) {
+    if (!som || som.state !== 'running') return;
+    let t = som.currentTime;
+    notas.forEach(function (n) {
+      const osc = som.createOscillator();
+      const volume = som.createGain();
+      osc.type = 'square';
+      osc.frequency.value = n[0];
+      volume.gain.setValueAtTime(0.15, t);
+      volume.gain.exponentialRampToValueAtTime(0.001, t + n[1]);
+      osc.connect(volume).connect(som.destination);
+      osc.start(t);
+      osc.stop(t + n[1]);
+      t += n[1] + 0.06;
+    });
+  }
+
+  // Um bipe agudo quando dá para seguir; três graves quando não.
+  function sinalizar(bom) {
+    if (navigator.vibrate) navigator.vibrate(bom ? 80 : [80, 80, 80]);
+    tocar(bom ? [[1320, 0.12]] : [[330, 0.14], [330, 0.14], [330, 0.14]]);
+  }
+
+  function respondido() {
+    lendo = false;
+    leitor.classList.add('recolhido');
+    resultado.scrollIntoView({ block: 'start' });
+    // O botão principal ganha o foco: Enter confirma ou lê o próximo.
+    const principal = resultado.querySelector('[autofocus]') || resultado.querySelector('button, a');
+    if (principal) principal.focus({ preventScroll: true });
+    mostrar('Toque em "Ler o próximo" para continuar.');
+  }
+
+  function retomar(peloTeclado) {
     resultado.replaceChildren();
     ignorarAte = Date.now() + 3000;
     lendo = true;
+    leitor.classList.remove('recolhido');
     if (video.srcObject) mostrar('Aponte para o QR do ingresso.');
+    // Pelo teclado, segue na busca por CPF; no toque, abrir o teclado do
+    // celular atrapalharia a câmera.
+    if (peloTeclado) document.getElementById('cpf').focus();
+    else leitor.scrollIntoView({ block: 'start' });
   }
 
   function erroNaTela(texto) {
     const p = document.createElement('p');
-    p.className = 'cartao resposta amarelo';
+    p.className = 'cartao resposta atencao';
+    p.setAttribute('role', 'alert');
     p.textContent = texto;
     resultado.replaceChildren(p);
     resultado.scrollIntoView({ block: 'start' });
+    sinalizar(false);
   }
 
   async function enviar(endereco, dados) {
@@ -57,14 +110,14 @@
       const novo = pagina.getElementById('resultado');
       if (!novo) throw new Error('resposta ' + resp.status);
       resultado.replaceChildren(...novo.childNodes);
-      resultado.scrollIntoView({ block: 'start' });
-      if (navigator.vibrate) navigator.vibrate(resultado.querySelector('.verde, .registrada') ? 80 : [80, 80, 80]);
-      mostrar('Toque em "Ler o próximo" para continuar.');
+      respondido();
+      sinalizar(!!resultado.querySelector('[data-sinal="bom"]'));
     } catch (e) {
       // O pedido pode ter chegado: só uma nova leitura diz se a entrada valeu.
       erroNaTela('Sem resposta do servidor. Confira a internet e leia o QR de novo antes de liberar.' +
         (endereco.endsWith('/entrada') ? ' Se aparecer "já usado" com a hora de agora, a sua confirmação valeu.' : ''));
       lendo = true;
+      leitor.classList.remove('recolhido');
       mostrar('Aponte para o QR do ingresso.');
     } finally {
       clearTimeout(prazo);
@@ -87,7 +140,7 @@
   resultado.addEventListener('click', function (e) {
     if (!e.target.closest('[data-proximo]')) return;
     e.preventDefault();
-    retomar();
+    retomar(e.detail === 0); // detail 0: Enter ou espaço, não um toque
   });
 
   function analisar() {

@@ -22,6 +22,13 @@
   --vermelho: #ff8a8a; --vermelho-fundo: #2e1618;
   --azul: #7cb5ff; --azul-fundo: #14233a;
   --roxo: #b9a5ff; --roxo-fundo: #221c3a;
+  /* Resultado da portaria: fundo cheio e claro com texto escuro, para ler
+     de relance e ao sol (contraste de 5,6:1 ou mais com --sobre-sinal). */
+  --sinal-verde: #4ade80;
+  --sinal-azul: #7cb5ff;
+  --sinal-ambar: #fbb040;
+  --sinal-vermelho: #f25c5c;
+  --sobre-sinal: #0b0b0e;
   --raio: 12px;
   --raio-menor: 8px;
   /* Gráficos: ordem e cores validadas para daltonismo sobre --cartao. A
@@ -278,16 +285,32 @@ summary { cursor: pointer; min-height: 32px; color: var(--texto); text-decoratio
 details[open] > summary { margin-bottom: 8px; }
 
 /* ---------- Portaria: uma coluna, para celular ---------- */
+.cabecalho-portaria { flex-wrap: wrap; row-gap: 8px; }
+.cabecalho-portaria nav { display: flex; gap: 4px; }
+.cabecalho-portaria nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 10px; border-radius: var(--raio-menor); text-decoration: none; }
+.cabecalho-portaria nav a:hover { background: var(--cartao); }
+@media (pointer: coarse) { .cabecalho-portaria nav a { min-height: 48px; } }
+@media (max-width: 420px) { .cabecalho-portaria .marca { font-size: 0; gap: 0; } }
 .portaria { margin: 0 auto; max-width: 560px; padding: 16px; }
+.portaria:focus { outline: none; }
 .escolha { display: flex; flex-direction: column; text-decoration: none; }
 .escolha span { color: var(--fraco); }
-.leitor video { display: block; width: 100%; max-height: 60vh; object-fit: cover; border-radius: var(--raio-menor); background: #000; }
-/* Cores cheias: a resposta é lida de relance, muitas vezes ao sol. */
-.resposta { border: 3px solid; scroll-margin-top: 8px; }
-.resposta h2 { font-size: 1.6rem; margin: 0; }
-.resposta .titular { font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
-.resposta button, .resposta .botao { min-height: 52px; padding: 12px 20px; font-size: 1.1rem; }
-.resposta.verde { background: #14532d; border-color: #4ade80; }
-.resposta.registrada { background: #4ade80; border-color: #bbf7d0; color: #0a1f12; }
-.resposta.amarelo { background: #713f12; border-color: #fbbf24; }
-.resposta.vermelho { background: #7f1d1d; border-color: #ff8a8a; }
+.leitor video { display: block; width: 100%; max-height: 60vh; object-fit: cover; border-radius: var(--raio-menor); background: var(--sobre-sinal); }
+/* Com uma resposta na tela, a câmera fica recolhida e a resposta no alto. */
+.leitor.recolhido video { display: none; }
+.resposta { border: 0; scroll-margin-top: 8px; color: var(--sobre-sinal); font-size: 1.125rem; }
+.resposta.registrada { background: var(--sinal-verde); }
+.resposta.confirmar { background: var(--sinal-azul); }
+.resposta.atencao { background: var(--sinal-ambar); }
+.resposta.recusado { background: var(--sinal-vermelho); }
+.resposta .sinal { display: flex; align-items: center; gap: 14px; }
+.resposta .sinal .icone { width: 64px; height: 64px; stroke-width: 2.25; }
+.resposta h2 { font-size: 1.75rem; line-height: 1.15; font-weight: 700; margin: 0; }
+.resposta .titular { font-size: 1.375rem; font-weight: 700; overflow-wrap: anywhere; }
+.resposta strong { font-weight: 700; }
+.resposta .acoes { gap: 12px; }
+.resposta button, .resposta .botao { min-height: 56px; padding: 12px 22px; font-size: 1.125rem; font-weight: 600; background: var(--sobre-sinal); border-color: var(--sobre-sinal); color: var(--texto); }
+.resposta .botao.secundario { background: transparent; color: var(--sobre-sinal); border: 2px solid var(--sobre-sinal); }
+.resposta button:hover, .resposta .botao:hover { background: var(--cartao); }
+.resposta .botao.secundario:hover { background: color-mix(in srgb, var(--sobre-sinal) 12%, transparent); }
+.resposta :focus-visible { outline: 3px solid var(--sobre-sinal); outline-offset: 3px; }
