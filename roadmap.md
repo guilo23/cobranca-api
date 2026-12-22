@@ -66,6 +66,14 @@ Extras depois do pacote: quem tem o pacote com o 1º pagamento feito recebe do a
 - Recusa a quantidade acima do limite, informando quantos extras ainda cabem, e acima das vagas. Pacote que deixou de estar ativo, ou link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período: o formulário não abre, com mensagem genérica.
 - A venda de extras nasce pendente e passa pela aprovação manual, como a do pacote: a vendedora confere as vagas e a ordem dos pedidos.
 
+## Liberação do limite de extras
+- Para vender as vagas que sobram perto do evento, o admin tira o limite de extras por comprador de um evento publicado: cada CPF passa a comprar quantos extras quiser, até acabarem as vagas. A capacidade continua valendo.
+- No detalhe do evento, com vagas sobrando e as vendas abertas: "Liberar extras" na hora, ou programar a liberação para N dias antes do evento (acompanha a data se ela mudar). A programação pode ser alterada ou cancelada até acontecer.
+- Não volta: liberado, o evento fica sem limite de extras até o fim das vendas; o campo do limite deixa de valer e a tela diz desde quando está liberado.
+- Ao liberar, cada comprador com pacote ativo e 1º pagamento feito (parcelando, paga ou inadimplente) recebe por e-mail um link de extras novo, válido até o fim das vendas e de uso único. Links enfileirados na mesma transação que libera, depois de travar o evento.
+- Programada: o agendador libera na hora marcada; se o evento estiver sem vagas, fora do período de vendas ou em rascunho, não libera nem manda e-mail, e avisa o admin em Alertas. Rodar de novo não libera duas vezes nem duplica e-mails.
+- A venda de extras segue igual: nasce pendente e passa pela aprovação manual.
+
 ## Status da venda
 pendente -> aguardando_titulares -> aguardando_pagamento -> parcelando -> paga
 Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma parcela estiver em atraso), cancelada
@@ -191,6 +199,9 @@ Segue os guias da Modern Web Guidance, do Chrome (https://github.com/GoogleChrom
 - [x] 10b. Comprador: compra, extras, titulares, pagamento Pix (com botão de copiar) e páginas de aviso, primeiro para o celular; erros ligados aos campos para leitores de tela.
 - [x] 10c. Painel: vendas, detalhe da venda, aprovações, cobranças, inadimplentes, alertas, eventos e formulários; no celular, tabelas viram cartões com as ações à vista; cabeçalhos de tabela identificados. Textos em linguagem simples, para quem não é da área: sem jargão técnico (HTTP, código de erro, token, webhook, "operação"); dizer o que aconteceu e o que fazer. Mensagens de erro e alertas descritivos: o que aconteceu, por quê e o que fazer (ex.: a recusa do PagBank mostra "HTTP 400"; deve dizer que o e-mail do comprador é o da conta PagBank e que "Corrigir e-mail" envia um link novo). Botões curtos, com o detalhe no texto ao lado ou no título da página (ex.: "Marcar como resolvido" → "Resolver", "Confirmar cancelamento" → "Cancelar venda", "Novo link de pagamento" → "Novo link", "Lista da portaria (PDF)" → "Lista (PDF)").
 - [x] 10d. Portaria e revisão: leitura do QR com resultado grande, inclusive ao sol; teste em celular real e só com o teclado.
+
+### Fase 11: liberação do limite de extras
+- [ ] 11. Liberar extras na hora e programada (dias antes do evento), com e-mail e link de extras para quem tem pacote ativo com o 1º pagamento feito. Testes: depois de liberado, compra acima do antigo limite aceita e acima das vagas recusada; extras simultâneos não estouram a capacidade; só aparece com vagas e vendas abertas; não volta (editar o limite não o reativa); e-mail e link só para pacote ativo com 1º pagamento (inclui inadimplente, exclui aguardando pagamento, cancelada e rejeitada); link vale até o fim das vendas e uma vez só; programação acompanha a mudança de data, pode ser cancelada e não roda duas vezes; programada sem vagas pula e gera alerta; liberação manual e programada simultâneas liberam uma vez só.
 
 ## Lançamento
 
