@@ -26,12 +26,14 @@ func Novo(pool *pgxpool.Pool, agora func() time.Time) *Servico {
 }
 
 const colunas = `id, nome, descricao, data, local, preco_pacote_centavos, ingressos_no_pacote,
-	preco_extra_centavos, capacidade, limite_por_comprador, vendas_inicio, vendas_fim, status`
+	preco_extra_centavos, capacidade, limite_por_comprador, vendas_inicio, vendas_fim, status,
+	extras_liberados_em, liberar_extras_dias`
 
 func ler(linha pgx.Row) (Evento, error) {
 	var e Evento
 	err := linha.Scan(&e.ID, &e.Nome, &e.Descricao, &e.Data, &e.Local, &e.PrecoPacoteCentavos,
-		&e.IngressosNoPacote, &e.PrecoExtraCentavos, &e.Capacidade, &e.LimitePorComprador, &e.VendasInicio, &e.VendasFim, &e.Status)
+		&e.IngressosNoPacote, &e.PrecoExtraCentavos, &e.Capacidade, &e.LimitePorComprador, &e.VendasInicio, &e.VendasFim, &e.Status,
+		&e.ExtrasLiberadosEm, &e.LiberarExtrasDias)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Evento{}, ErrNaoEncontrado
 	}
@@ -86,6 +88,12 @@ func (s *Servico) Listar(ctx context.Context) ([]Evento, error) {
 func (s *Servico) Atualizar(ctx context.Context, id int64, f Formulario) error {
 	novo, erros := Interpretar(f)
 	return s.alterar(ctx, id, func(tx pgx.Tx, e *Evento) error {
+		if e.ExtrasLiberadosEm != nil {
+			// O limite não vale mais: fica o de antes, sem conferir o digitado.
+			f.LimitePorComprador = ""
+			novo, erros = Interpretar(f)
+			novo.LimitePorComprador = e.LimitePorComprador
+		}
 		if err := travasDeVendas(ctx, tx, *e, novo, erros); err != nil {
 			return err
 		}
@@ -102,9 +110,15 @@ func (s *Servico) Atualizar(ctx context.Context, id int64, f Formulario) error {
 		if len(erros) > 0 {
 			return erros
 		}
-		mudou := e.Local != novo.Local || (e.Data == nil) != (novo.Data == nil) ||
-			e.Data != nil && !e.Data.Equal(*novo.Data)
+		mudouData := (e.Data == nil) != (novo.Data == nil) || e.Data != nil && !e.Data.Equal(*novo.Data)
 		novo.ID, novo.Status = e.ID, e.Status
+		novo.ExtrasLiberadosEm, novo.LiberarExtrasDias = e.ExtrasLiberadosEm, e.LiberarExtrasDias
+		if mudouData && novo.LiberarExtrasDias != nil {
+			if err := conferirProgramacao(ctx, tx, &novo, s.agora()); err != nil {
+				return err
+			}
+		}
+		mudou := mudouData || e.Local != novo.Local
 		*e = novo
 		if !mudou {
 			return nil
@@ -113,10 +127,27 @@ func (s *Servico) Atualizar(ctx context.Context, id int64, f Formulario) error {
 	})
 }
 
+// conferirProgramacao cancela, com alerta, a liberação dos extras cuja hora já
+// passou com a data nova: mudar a data não pode disparar os e-mails, porque a
+// liberação não volta (ADR 0018).
+func conferirProgramacao(ctx context.Context, tx pgx.Tx, e *Evento, agora time.Time) error {
+	if quando := e.LiberacaoProgramada(); quando != nil && quando.After(agora) {
+		return nil
+	}
+	e.LiberarExtrasDias = nil
+	_, err := tx.Exec(ctx, "INSERT INTO alertas (mensagem) VALUES ($1)", fmt.Sprintf(
+		"A liberação programada dos extras de %s foi cancelada porque a data do evento mudou e a hora dela já teria "+
+			"passado. O limite por comprador continua valendo e nenhum e-mail foi enviado. O que fazer: se ainda quiser "+
+			"liberar, use \"Liberar extras\" na página do evento.", e.Nome))
+	return err
+}
+
 // alertarPDFs avisa quantos ingressos já foram enviados com a data ou o local
 // de antes. Grava o evento antes de contar.
 func alertarPDFs(ctx context.Context, tx pgx.Tx, e Evento) error {
-	if _, err := tx.Exec(ctx, "UPDATE eventos SET data = $2, local = $3 WHERE id = $1", e.ID, e.Data, e.Local); err != nil {
+	// O período de vendas vai junto: o banco exige que ele acabe até a data.
+	if _, err := tx.Exec(ctx, `UPDATE eventos SET data = $2, local = $3, vendas_inicio = $4, vendas_fim = $5
+		WHERE id = $1`, e.ID, e.Data, e.Local, e.VendasInicio, e.VendasFim); err != nil {
 		return err
 	}
 	n, err := venda.PDFsDesatualizados(ctx, tx, e.ID)
@@ -184,10 +215,10 @@ func (s *Servico) alterar(ctx context.Context, id int64, mudar func(pgx.Tx, *Eve
 		_, err = tx.Exec(ctx, `UPDATE eventos SET nome = $2, descricao = $3, data = $4, local = $5,
 			preco_pacote_centavos = $6, ingressos_no_pacote = $7, preco_extra_centavos = $8,
 			capacidade = $9, limite_por_comprador = $10, vendas_inicio = $11,
-			vendas_fim = $12, status = $13, atualizado_em = now()
+			vendas_fim = $12, status = $13, liberar_extras_dias = $14, atualizado_em = now()
 			WHERE id = $1`,
 			e.ID, e.Nome, e.Descricao, e.Data, e.Local, e.PrecoPacoteCentavos, e.IngressosNoPacote,
-			e.PrecoExtraCentavos, e.Capacidade, e.LimitePorComprador, e.VendasInicio, e.VendasFim, e.Status)
+			e.PrecoExtraCentavos, e.Capacidade, e.LimitePorComprador, e.VendasInicio, e.VendasFim, e.Status, e.LiberarExtrasDias)
 		return err
 	})
 }

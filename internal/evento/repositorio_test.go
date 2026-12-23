@@ -126,3 +126,22 @@ func TestEventoInexistente(t *testing.T) {
 		}
 	}
 }
+
+// Antecipar o evento para antes do fim das vendas de antes, mudando os dois na
+// mesma edição, não esbarra na regra do banco.
+func TestAnteciparEventoEVendasJuntos(t *testing.T) {
+	ctx := context.Background()
+	s := novoServico(t)
+	id, err := s.Criar(ctx, formulario())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := formulario()
+	f.Data, f.VendasInicio, f.VendasFim = "2029-12-20T20:00", "2029-12-01T00:00", "2029-12-20T18:00"
+	if err := s.Atualizar(ctx, id, f); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := s.Obter(ctx, id); err != nil || e.ParaFormulario().Data != f.Data || e.ParaFormulario().VendasFim != f.VendasFim {
+		t.Fatalf("evento = %+v, %v", e, err)
+	}
+}

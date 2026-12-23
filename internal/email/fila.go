@@ -87,7 +87,6 @@ type pego struct {
 	local string
 }
 
-// refazer diz ao admin como mandar de novo um e-mail que falhou.
 // refazer diz, com o nome do botão, como mandar o e-mail de novo.
 func (e pego) refazer() string {
 	switch e.tipo {
@@ -95,6 +94,8 @@ func (e pego) refazer() string {
 		return "use \"Reenviar ingressos\" na venda"
 	case Formulario:
 		return "use \"Reenviar link\" na venda"
+	case Extras:
+		return "use \"Link de extras\" na venda e envie o link ao comprador"
 	case Pagamento:
 		return "use \"Novo link\" na venda"
 	default:
@@ -176,6 +177,14 @@ func (f *Fila) montar(ctx context.Context, e *pego) (Mensagem, error) {
 			return Mensagem{}, err
 		}
 		d.Vencida = d.Vencimento != nil && encargos.Data(f.agora()).After(*d.Vencimento)
+	case Extras:
+		d.Link = f.base + "/comprar/" + e.token
+		var fim time.Time
+		if err := f.pool.QueryRow(ctx, `SELECT e.vendas_fim FROM vendas v JOIN eventos e ON e.id = v.evento_id
+			WHERE v.id = $1`, e.vendaID).Scan(&fim); err != nil {
+			return Mensagem{}, err
+		}
+		d.FimDasVendas = fim.In(evento.Fuso).Format("02/01/2006 às 15:04")
 	case Ingresso:
 		i, err := pdf.Ler(ctx, f.pool, *e.ingresso)
 		if err != nil {
@@ -214,6 +223,13 @@ func (f *Fila) conferirLink(ctx context.Context, e pego) error {
 			JOIN vendas v ON v.id = c.venda_id WHERE v.id = $1 AND p.link_token_hash = $2 AND p.numero = $3
 				AND v.status NOT IN ('expirada', 'cancelada'))`
 		args = append(args, *e.parcela)
+	case Extras:
+		// Revogado, usado ou com as vendas encerradas, não há o que oferecer.
+		consulta = `SELECT EXISTS (SELECT 1 FROM links_de_compra l JOIN vendas v ON v.id = l.venda_pacote_id
+			JOIN eventos e ON e.id = l.evento_id WHERE v.id = $1 AND l.token::text = $2 AND l.revogado_em IS NULL
+				AND e.vendas_fim > $3 AND v.status NOT IN ('expirada', 'cancelada')
+				AND NOT EXISTS (SELECT 1 FROM vendas x WHERE x.link_de_compra_id = l.id))`
+		args = []any{e.vendaID, e.token, f.agora()}
 	default:
 		return nil
 	}

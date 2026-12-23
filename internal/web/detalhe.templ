@@ -22,6 +22,8 @@ func tipoDoEmail(e visao.Email) string {
 		return "Aviso de cancelamento"
 	case "ingresso":
 		return "Ingresso (PDF)"
+	case "extras":
+		return "Link de extras"
 	}
 	return e.Tipo
 }
@@ -58,7 +60,7 @@ func situacaoDaParcela(p visao.Parcela, t telaDaVenda) string {
 }
 
 func podeGerarExtras(v aprovacao.Resumo) bool {
-	return v.Tipo == venda.TipoPacote && (v.Status == venda.Parcelando || v.Status == venda.Paga)
+	return venda.PodeGerarExtras(v.Tipo, v.Status, v.ExtrasLiberados)
 }
 
 // voltarAVenda faz a ação voltar para esta tela, e não para a lista.

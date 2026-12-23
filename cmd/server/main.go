@@ -31,6 +31,7 @@ import (
 	"github.com/guilo23/cobranca-api/internal/auth"
 	"github.com/guilo23/cobranca-api/internal/banco"
 	"github.com/guilo23/cobranca-api/internal/cobranca"
+	"github.com/guilo23/cobranca-api/internal/compra"
 	"github.com/guilo23/cobranca-api/internal/config"
 	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/pagbank"
@@ -99,6 +100,8 @@ func executar(args []string) error {
 	} else {
 		slog.Warn("pagamento desligado: PAGBANK_TOKEN não definido")
 	}
+	compras := compra.Novo(pool, time.Now)
+	wg.Go(func() { compras.AgendarLiberacoes(agendadores, time.Minute) })
 	if enviador := escolherEnviador(cfg); enviador != nil {
 		fila := email.NovaFila(pool, enviador, cfg.BaseDosLinks(), time.Now)
 		wg.Go(func() { fila.Agendar(agendadores, 10*time.Second) })

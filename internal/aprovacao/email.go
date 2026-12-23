@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/guilo23/cobranca-api/internal/cobranca"
+	"github.com/guilo23/cobranca-api/internal/compra"
 	"github.com/guilo23/cobranca-api/internal/email"
 	"github.com/guilo23/cobranca-api/internal/evento"
 	"github.com/guilo23/cobranca-api/internal/ingresso"
@@ -38,7 +39,8 @@ func (s *Servico) CorrigirEmail(ctx context.Context, vendaID int64, novo string)
 		if err != nil {
 			return err
 		}
-		if _, err := evento.Bloquear(ctx, tx, eventoID); err != nil {
+		e, err := evento.Bloquear(ctx, tx, eventoID)
+		if err != nil {
 			return err
 		}
 		// O pacote antes dos extras, como no cancelamento.
@@ -87,6 +89,9 @@ func (s *Servico) CorrigirEmail(ctx context.Context, vendaID int64, novo string)
 				if _, err := novoFormulario(ctx, tx, v.ID, email.PrioridadeReenvio); err != nil {
 					return err
 				}
+			}
+			if err := compra.TrocarLinkDaLiberacao(ctx, tx, e, v.ID, s.agora()); err != nil {
+				return err
 			}
 			if v.Status.Cobravel() {
 				if err := cobranca.TrocarLinks(ctx, tx, v.ID); err != nil {

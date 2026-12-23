@@ -25,6 +25,8 @@ type dados struct {
 	Vencida          bool       // o vencimento já passou quando o e-mail saiu
 	// Só no ingresso.
 	Titular, Quando, Local string
+	// Só na liberação dos extras.
+	FimDasVendas string
 }
 
 // VenceEm é o vencimento como dd/mm/aaaa; vazio sem vencimento.
@@ -114,6 +116,25 @@ Com parcela em atraso, a entrada fica bloqueada até o pagamento.{{end}}
 Local: {{.Local}}</p>
 <p>Na entrada, apresente o QR do PDF, impresso ou no celular. Cada ingresso vale uma única entrada: entregue só ao titular.{{if .Parcelado}}<br>
 Com parcela em atraso, a entrada fica bloqueada até o pagamento.{{end}}</p>`,
+	},
+	Extras: {
+		assunto: `Ingressos extras liberados: {{.Evento}}`,
+		texto: `Olá, {{.Comprador}}!
+
+Ainda há vagas para {{.Evento}}, e agora você pode comprar quantos ingressos extras quiser, enquanto houver vagas.
+
+Escolha a quantidade e a forma de pagamento pelo link:
+{{.Link}}
+
+O link vale até {{.FimDasVendas}} e só pode ser usado uma vez. A compra passa por aprovação.
+Se não quiser mais ingressos, ignore este e-mail: a sua compra não muda.
+`,
+		html: `<p>Olá, {{.Comprador}}!</p>
+<p>Ainda há vagas para <strong>{{.Evento}}</strong>, e agora você pode comprar quantos ingressos extras quiser, enquanto houver vagas.</p>
+<p>Escolha a quantidade e a forma de pagamento pelo link:</p>
+{{template "botao" .}}
+<p>O link vale até {{.FimDasVendas}} e só pode ser usado uma vez. A compra passa por aprovação.<br>
+Se não quiser mais ingressos, ignore este e-mail: a sua compra não muda.</p>`,
 	},
 	Cancelamento: {
 		assunto: `Compra cancelada: {{.Evento}}`,

@@ -178,7 +178,7 @@ func (s *Servico) GerarLink(ctx context.Context, eventoID int64, apelido string,
 }
 
 // GerarLinkDeExtras cria um link de extras para a venda de um pacote ativo
-// com o 1º pagamento feito (parcelando ou paga). O link fica preso à venda do
+// com o 1º pagamento feito (venda.PodeGerarExtras). O link fica preso à venda do
 // pacote e, por ela, ao CPF e ao evento.
 func (s *Servico) GerarLinkDeExtras(ctx context.Context, vendaPacoteID int64, permiteDiasIniciais bool) (Link, error) {
 	var l Link
@@ -203,7 +203,7 @@ func (s *Servico) GerarLinkDeExtras(ctx context.Context, vendaPacoteID int64, pe
 		switch {
 		case tipo != venda.TipoPacote:
 			return Recusa("O link de extras é gerado a partir da venda do pacote.")
-		case st != venda.Parcelando && st != venda.Paga:
+		case !venda.PodeGerarExtras(tipo, st, e.ExtrasLiberadosEm != nil):
 			return Recusa(fmt.Sprintf("O link de extras só é gerado para pacote com o 1º pagamento feito (parcelando ou paga); a venda está %s.", st.Texto()))
 		case e.Status != evento.Publicado:
 			return Recusa("Publique o evento antes de gerar links de extras.")
@@ -217,7 +217,10 @@ func (s *Servico) GerarLinkDeExtras(ctx context.Context, vendaPacoteID int64, pe
 	return l, err
 }
 
-const colunasLink = `id, evento_id, token::text, apelido, valido_ate, revogado_em, ultima_recusa,
+// O link da liberação acompanha o fim das vendas do evento.
+const colunasLink = `id, evento_id, token::text, apelido,
+	CASE WHEN ate_fim_das_vendas THEN coalesce((SELECT e.vendas_fim FROM eventos e WHERE e.id = evento_id), valido_ate)
+		ELSE valido_ate END, revogado_em, ultima_recusa,
 	recusado_em, criado_em, (SELECT v.id FROM vendas v WHERE v.link_de_compra_id = links_de_compra.id),
 	permite_dias_iniciais, venda_pacote_id,
 	(SELECT v.nome FROM vendas v WHERE v.id = links_de_compra.venda_pacote_id)`
@@ -293,17 +296,17 @@ func (s *Servico) situacaoDoLink(ctx context.Context, q pgx.Tx, token string, tr
 	}
 	consulta := `SELECT id, evento_id, valido_ate, revogado_em IS NOT NULL,
 		EXISTS (SELECT 1 FROM vendas WHERE link_de_compra_id = links_de_compra.id), permite_dias_iniciais,
-		venda_pacote_id
+		venda_pacote_id, ate_fim_das_vendas
 		FROM links_de_compra WHERE token = $1::uuid`
 	if travar {
 		consulta += " FOR UPDATE"
 	}
 	var eventoID int64
 	var validoAte time.Time
-	var revogado, usado, diasIniciais bool
+	var revogado, usado, diasIniciais, ateOFim bool
 	var vendaPacote *int64
 	err = q.QueryRow(ctx, consulta, token).Scan(&linkID, &eventoID, &validoAte, &revogado, &usado,
-		&diasIniciais, &vendaPacote)
+		&diasIniciais, &vendaPacote, &ateOFim)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return 0, a, ErrLinkInvalido
@@ -313,7 +316,8 @@ func (s *Servico) situacaoDoLink(ctx context.Context, q pgx.Tx, token string, tr
 		return 0, a, ErrLinkUsado
 	}
 	agora := s.agora()
-	if revogado || !agora.Before(validoAte) {
+	// O da liberação vale até o fim das vendas, conferido abaixo com o evento.
+	if revogado || !ateOFim && !agora.Before(validoAte) {
 		return 0, a, ErrLinkInvalido
 	}
 	a.DiaMinimo = diaMinimo(diasIniciais)
@@ -519,8 +523,8 @@ func conferirValor(p pedido, precos venda.Precos) Erros {
 // MsgJaTemPacote recusa o segundo pacote do mesmo CPF no evento.
 const MsgJaTemPacote = "Este CPF já tem o pacote deste evento. Para comprar ingressos extras, fale com quem enviou o link."
 
-// conferirVagas aplica o pacote único por CPF, o limite de extras e a
-// capacidade. A mensagem não revela nada de outras vendas além do número que
+// conferirVagas aplica o pacote único por CPF, o limite de extras (até ser
+// liberado) e a capacidade. A mensagem não revela nada de outras vendas além do número que
 // ainda cabe (e, no pacote, que o CPF já tem um: ADR 0012).
 func conferirVagas(ctx context.Context, tx pgx.Tx, e evento.Evento, a Abertura, precos venda.Precos, p pedido) (Erros, error) {
 	if !a.Extras {
@@ -533,7 +537,7 @@ func conferirVagas(ctx context.Context, tx pgx.Tx, e evento.Evento, a Abertura, 
 		}
 	}
 	var motivos []string
-	if p.extras > 0 {
+	if p.extras > 0 && e.ExtrasLiberadosEm == nil {
 		doCPF, err := venda.ExtrasPorCPF(ctx, tx, e.ID, p.cpf)
 		if err != nil {
 			return nil, err

@@ -55,12 +55,13 @@ type Venda struct {
 	// Parcelas ainda não quitadas de venda ativa, pelo valor nominal.
 	EmAbertoCentavos int64
 	CriadoEm         time.Time
+	ExtrasLiberados  bool // o evento já não tem limite de extras (ADR 0018)
 }
 
 // PodeGerarExtras diz se a venda é de um pacote com o 1º pagamento feito,
 // que pode receber um link de extras (ADR 0012).
 func (v Venda) PodeGerarExtras() bool {
-	return v.Tipo == venda.TipoPacote && (v.Status == venda.Parcelando || v.Status == venda.Paga)
+	return venda.PodeGerarExtras(v.Tipo, v.Status, v.ExtrasLiberados)
 }
 
 // Forma descreve a forma de pagamento.
@@ -131,7 +132,7 @@ func (s *Servico) Vendas(ctx context.Context, f Filtro) ([]Venda, error) {
 			ELSE v.valor_total_centavos - coalesce((SELECT sum(p.valor_centavos) FROM parcelas p
 				JOIN cobrancas cb ON cb.id = p.cobranca_id
 				WHERE cb.venda_id = v.id AND p.quitada_em IS NOT NULL), 0) END,
-		v.criado_em
+		v.criado_em, e.extras_liberados_em IS NOT NULL
 		FROM vendas v JOIN eventos e ON e.id = v.evento_id JOIN clientes c ON c.id = v.cliente_id
 		`+onde+` ORDER BY v.id DESC LIMIT `+strconv.Itoa(MaxLinhas), args...)
 	if err != nil {

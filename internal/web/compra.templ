@@ -114,8 +114,15 @@ templ errosDaCompra(t telaDeCompra) {
 templ campoExtras(t telaDeCompra) {
 	<label>
 		Quantidade de ingressos extras
-		<input type="number" name="extras" value={ t.Form.Extras } min="1" max={ limiteTexto(t.Evento) } inputmode="numeric" { ligar("extras", "ajuda-extras", t.Erros)... }/>
-		<small id="ajuda-extras">{ reaisOuTraco(t.Evento.PrecoExtraCentavos) } cada, até { limiteTexto(t.Evento) } por comprador, somando todas as compras neste evento.</small>
+		<input type="number" name="extras" value={ t.Form.Extras } min="1" if t.Evento.ExtrasLiberadosEm == nil { max={ limiteTexto(t.Evento) } } inputmode="numeric" { ligar("extras", "ajuda-extras", t.Erros)... }/>
+		<small id="ajuda-extras">
+			{ reaisOuTraco(t.Evento.PrecoExtraCentavos) } cada,
+			if t.Evento.ExtrasLiberadosEm != nil {
+				enquanto houver vagas.
+			} else {
+				até { limiteTexto(t.Evento) } por comprador, somando todas as compras neste evento.
+			}
+		</small>
 		@erroDaCompra("extras", t.Erros)
 	</label>
 }
@@ -336,7 +343,7 @@ templ paginaHistoricoDeLinks(e evento.Evento, t telaLinks, rc recados) {
 		@voltarAoEvento(e)
 		@mostrarRecados(rc)
 		<div class="cartao">
-			<p><small>Links de compra e de extras do evento. Os links de extras são gerados na lista de vendas.</small></p>
+			<p><small>Links de compra e de extras do evento. Os links de extras são gerados na lista de vendas e ao liberar os extras do evento.</small></p>
 			if len(t.Links) == 0 {
 				<p>Nenhum link gerado.</p>
 			} else {

@@ -25,6 +25,7 @@ const (
 	Pagamento    Tipo = "pagamento"    // link de pagamento de uma parcela
 	Cancelamento Tipo = "cancelamento" // aviso de venda cancelada, sem link
 	Ingresso     Tipo = "ingresso"     // PDF de um ingresso, em anexo
+	Extras       Tipo = "extras"       // link de extras da liberação do limite (ADR 0018)
 )
 
 // Prioridade: menor sai antes. A ordem vem do roadmap.
@@ -37,6 +38,8 @@ const (
 	PrioridadeReenvio    Prioridade = 4
 	// O aviso de cancelamento não tem prazo: sai junto dos reenvios.
 	PrioridadeAviso Prioridade = 4
+	// A liberação dos extras manda muitos de uma vez: não atrasa os outros.
+	PrioridadeLiberacao Prioridade = 5
 )
 
 // ValidadeDoFormulario conta do envio efetivo do e-mail.
@@ -73,7 +76,7 @@ func Enfileirar(ctx context.Context, tx pgx.Tx, p Pedido) error {
 		parcela = &p.Parcela
 	case p.Tipo == Ingresso && p.IngressoID > 0:
 		ingresso = &p.IngressoID
-	case p.Tipo != Formulario && p.Tipo != Cancelamento:
+	case p.Tipo != Formulario && p.Tipo != Cancelamento && p.Tipo != Extras:
 		return fmt.Errorf("e-mail inválido: %+v", p)
 	}
 	var token *string

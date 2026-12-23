@@ -21,11 +21,11 @@ Ingresso comprado por unidade, além do pacote, por quem tem o pacote ativo no e
 _Avoid_: Ingresso avulso, adicional
 
 **Link de extras**:
-Link de uso único, gerado pelo admin para o comprador de um pacote ativo, que abre o formulário de compra só de ingressos extras, já preso ao CPF, ao evento e à venda do pacote.
+Link de uso único, gerado pelo admin para o comprador de um pacote ativo ou enviado a ele na liberação do limite de extras, que abre o formulário de compra só de ingressos extras, já preso ao CPF, ao evento e à venda do pacote.
 _Avoid_: Link de compra (que é do pacote), link adicional
 
 **Liberação do limite de extras**:
-Decisão do admin, na hora ou programada para alguns dias antes do evento, de tirar o limite por comprador de um evento com vagas sobrando. Não volta, e manda um link de extras a cada comprador com pacote ativo e 1º pagamento feito.
+Decisão do admin, na hora ou programada para alguns dias antes do evento, de tirar o limite por comprador de um evento com vagas sobrando. Não volta, e manda um link de extras, válido até o fim das vendas, a cada comprador com pacote ativo e 1º pagamento feito.
 _Avoid_: Liberar ingressos, abrir vendas, remover limite (na tela)
 
 **Link de compra**:

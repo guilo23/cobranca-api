@@ -157,6 +157,10 @@ func (s *Servidor) rotas() []rota {
 		{"POST /eventos/{id}/publicar", soAdmin, s.publicarEvento},
 		{"POST /eventos/{id}/rascunho", soAdmin, s.despublicarEvento},
 		{"POST /eventos/{id}/links", soAdmin, s.gerarLinkDeCompra},
+		{"GET /eventos/{id}/extras", soAdmin, s.telaLiberarExtras},
+		{"POST /eventos/{id}/extras/liberar", soAdmin, s.liberarExtras},
+		{"POST /eventos/{id}/extras/programar", soAdmin, s.programarLiberacao},
+		{"POST /eventos/{id}/extras/cancelar", soAdmin, s.cancelarLiberacao},
 		{"POST /links/{id}/revogar", soAdmin, s.revogarLinkDeCompra},
 		{"POST /vendas/{id}/link-de-extras", soAdmin, s.gerarLinkDeExtras},
 		{"GET /vendas", soAdmin, s.telaVendas},
@@ -462,7 +466,7 @@ func (s *Servidor) detalharEvento(w http.ResponseWriter, r *http.Request) {
 		falha(w, r, err)
 		return
 	}
-	render(w, r, http.StatusOK, paginaEvento(e, resumo, recebido, antigos, s.lerRecados(r)))
+	render(w, r, http.StatusOK, paginaEvento(e, resumo, recebido, antigos, podeLiberar(e, resumo), s.lerRecados(r)))
 }
 
 func (s *Servidor) telaEditarEvento(w http.ResponseWriter, r *http.Request) {
@@ -479,7 +483,19 @@ func (s *Servidor) atualizarEvento(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := lerFormulario(r)
-	s.responder(w, r, e, f, s.eventos.Atualizar(r.Context(), e.ID, f), "Alterações salvas.")
+	err := s.eventos.Atualizar(r.Context(), e.ID, f)
+	aviso := "Alterações salvas."
+	if err == nil && e.LiberarExtrasDias != nil {
+		novo, err := s.eventos.Obter(r.Context(), e.ID)
+		if err != nil {
+			falha(w, r, err)
+			return
+		}
+		if novo.LiberarExtrasDias == nil && novo.ExtrasLiberadosEm == nil {
+			aviso += " A liberação programada dos extras foi cancelada: com a data nova, a hora dela já teria passado."
+		}
+	}
+	s.responder(w, r, e, f, err, aviso)
 }
 
 func (s *Servidor) publicarEvento(w http.ResponseWriter, r *http.Request) {

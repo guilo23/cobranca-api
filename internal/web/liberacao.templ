@@ -1,0 +1,61 @@
+package web
+
+import "github.com/guilo23/cobranca-api/internal/evento"
+
+// paginaLiberarExtras confirma a liberação na hora ou programa para dias antes
+// do evento (ADR 0018).
+templ paginaLiberarExtras(e evento.Evento, t telaDaLiberacao, rc recados) {
+	@painel("Liberar extras") {
+		@voltarAoEvento(e)
+		@mostrarRecados(rc)
+		if e.ExtrasLiberadosEm != nil {
+			<div class="cartao"><p>Extras liberados em { quando(*e.ExtrasLiberadosEm) }. O evento não tem mais limite por comprador.</p></div>
+		} else {
+			<section class="cartao">
+				<p>
+					Liberar tira o limite de extras: cada comprador passa a comprar quantos quiser, até acabarem as vagas.
+					Toda compra continua passando pela sua aprovação.
+				</p>
+				<p>
+					Hoje: { vagasTexto(t.Vagas) } sobrando e { emailsTexto(t.Compradores) } a enviar. Cada comprador com o pacote
+					ativo e o 1º pagamento feito recebe um link de extras, que vale até o fim das vendas e uma vez só.
+				</p>
+				<p><strong>Depois de liberar, não há como voltar.</strong></p>
+			</section>
+			if t.Impedimento == "" {
+				<section class="cartao">
+					<h2>Agora</h2>
+					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/extras/liberar")) }>
+						<button type="submit">Liberar agora</button>
+					</form>
+				</section>
+			} else {
+				<div class="cartao"><p>Não dá para liberar agora: { t.Impedimento }.</p></div>
+			}
+			if t.Impedimento == "" || e.LiberarExtrasDias != nil {
+				<section class="cartao">
+					<h2>Programar</h2>
+					if p := e.LiberacaoProgramada(); p != nil {
+						<p>Programada para { quando(*p) }.</p>
+					}
+					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/extras/programar")) }>
+						<label>
+							Quantos dias antes do evento
+							<input type="number" name="dias" value={ diasDaProgramacao(e) } min="1" max="365" required inputmode="numeric" aria-describedby="ajuda-dias"/>
+							<small id="ajuda-dias">
+								O evento é em { dataBR(e) }. A liberação acontece às 9h e acompanha a data do evento, se ela mudar.
+								Se na hora não houver vagas ou as vendas estiverem fechadas, nada é liberado e aparece um alerta.
+							</small>
+						</label>
+						<div class="acoes">
+							<button class="secundario" type="submit">Programar</button>
+							if e.LiberarExtrasDias != nil {
+								<button class="perigo" type="submit" formaction={ caminho(e.ID, "/extras/cancelar") } formnovalidate>Cancelar programação</button>
+							}
+						</div>
+					</form>
+				</section>
+			}
+		}
+	}
+}

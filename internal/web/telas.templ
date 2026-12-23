@@ -218,7 +218,8 @@ templ campo(rotulo, nome, tipo, valor, dica string, erros evento.Erros) {
 	</label>
 }
 
-templ formulario(acao, botao string, f evento.Formulario, erros evento.Erros) {
+// formulario do evento. Com os extras liberados, o limite não é mais pedido.
+templ formulario(acao, botao string, f evento.Formulario, erros evento.Erros, liberadosEm *time.Time) {
 	<form class="cartao" method="post" action={ templ.SafeURL(acao) }>
 		@resumoDeErros(erros["geral"], errosRotulados(erros, camposDoEvento...))
 		@campo("Nome", "nome", "text", f.Nome, "", erros)
@@ -237,8 +238,12 @@ templ formulario(acao, botao string, f evento.Formulario, erros evento.Erros) {
 		<fieldset>
 			<legend>Ingressos extras</legend>
 			@campo("Preço do ingresso extra (R$)", "preco_extra", "text", f.PrecoExtra, "50,00", erros)
-			@campo("Limite de extras por comprador", "limite_por_comprador", "number", f.LimitePorComprador, "", erros)
-			<small>Soma os extras de todas as compras do CPF no evento; os ingressos do pacote não contam.</small>
+			if liberadosEm != nil {
+				<p>Sem limite por comprador: extras liberados em { quando(*liberadosEm) }.</p>
+			} else {
+				@campo("Limite de extras por comprador", "limite_por_comprador", "number", f.LimitePorComprador, "", erros)
+				<small>Soma os extras de todas as compras do CPF no evento; os ingressos do pacote não contam.</small>
+			}
 		</fieldset>
 		@campo("Capacidade (todos os ingressos)", "capacidade", "number", f.Capacidade, "", erros)
 		@campo("Início das vendas", "vendas_inicio", "datetime-local", f.VendasInicio, "", erros)
@@ -250,7 +255,7 @@ templ formulario(acao, botao string, f evento.Formulario, erros evento.Erros) {
 templ paginaNovo(f evento.Formulario, erros evento.Erros) {
 	@painel("Novo evento") {
 		<p>Para salvar o rascunho basta o nome. Para publicar, tudo é obrigatório, menos a descrição. Horários de Brasília.</p>
-		@formulario("/eventos", "Salvar rascunho", f, erros)
+		@formulario("/eventos", "Salvar rascunho", f, erros, nil)
 	}
 }
 
@@ -270,7 +275,7 @@ func periodoBR(e evento.Evento) string {
 
 // paginaEvento é a visão geral do evento: dados só para leitura, os botões e o
 // resumo de ocupação e valores.
-templ paginaEvento(e evento.Evento, resumo visao.Resumo, recebido periodo, pdfsAntigos int, rc recados) {
+templ paginaEvento(e evento.Evento, resumo visao.Resumo, recebido periodo, pdfsAntigos int, podeLiberar bool, rc recados) {
 	@painel(e.Nome) {
 		@mostrarRecados(rc)
 		@avisoDePDFsAntigos(e.ID, pdfsAntigos)
@@ -283,7 +288,18 @@ templ paginaEvento(e evento.Evento, resumo visao.Resumo, recebido periodo, pdfsA
 				<dt>Pacote</dt>
 				<dd>{ pacoteBR(e) }</dd>
 				<dt>Ingresso extra</dt>
-				<dd>{ reaisOuTraco(e.PrecoExtraCentavos) } · até { inteiroOuTraco(e.LimitePorComprador) } por comprador</dd>
+				<dd>
+					{ reaisOuTraco(e.PrecoExtraCentavos) } ·
+					if e.ExtrasLiberadosEm != nil {
+						sem limite por comprador, liberado em { quando(*e.ExtrasLiberadosEm) }
+					} else {
+						até { inteiroOuTraco(e.LimitePorComprador) } por comprador
+					}
+				</dd>
+				if p := e.LiberacaoProgramada(); p != nil {
+					<dt>Liberação dos extras</dt>
+					<dd>programada para { quando(*p) }</dd>
+				}
 				<dt>Capacidade</dt>
 				<dd>{ inteiroOuTraco(e.Capacidade) }</dd>
 				<dt>Vendas</dt>
@@ -298,6 +314,9 @@ templ paginaEvento(e evento.Evento, resumo visao.Resumo, recebido periodo, pdfsA
 				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/links")) }>Histórico de links</a>
 				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/editar")) }>Editar evento</a>
 				<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/lista-da-portaria")) }>Lista (PDF)</a>
+				if podeLiberar {
+					<a class="botao secundario" href={ templ.SafeURL(caminho(e.ID, "/extras")) }>Liberar extras</a>
+				}
 				if e.Status == evento.Publicado {
 					<form method="post" action={ templ.SafeURL(caminho(e.ID, "/rascunho")) }>
 						<button class="secundario" type="submit">Despublicar</button>
@@ -326,6 +345,6 @@ templ voltarAoEvento(e evento.Evento) {
 templ paginaEditar(e evento.Evento, f evento.Formulario, erros evento.Erros) {
 	@painel("Editar evento") {
 		@voltarAoEvento(e)
-		@formulario(caminho(e.ID, ""), "Salvar alterações", f, erros)
+		@formulario(caminho(e.ID, ""), "Salvar alterações", f, erros, e.ExtrasLiberadosEm)
 	}
 }

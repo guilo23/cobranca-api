@@ -191,11 +191,13 @@ type Resumo struct {
 	Tipo               venda.Tipo
 	Extras             int    // ingressos extras da venda
 	VendaPacoteID      *int64 // só na venda de extras
+	ExtrasLiberados    bool   // o evento já não tem limite de extras (ADR 0018)
 }
 
 const consultaResumo = `SELECT v.id, v.evento_id, e.nome, v.nome, c.cpf,
 	v.email, v.telefone, v.quantidade, v.valor_total_centavos, v.metodo, v.parcelas, v.status,
-	v.formulario_valido_ate, v.atualizado_em, v.bloqueio_motivo, v.tipo, v.quantidade_extras, v.venda_pacote_id
+	v.formulario_valido_ate, v.atualizado_em, v.bloqueio_motivo, v.tipo, v.quantidade_extras, v.venda_pacote_id,
+	e.extras_liberados_em IS NOT NULL
 	FROM vendas v JOIN eventos e ON e.id = v.evento_id JOIN clientes c ON c.id = v.cliente_id
 	WHERE `
 

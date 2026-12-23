@@ -36,6 +36,13 @@ func (s Status) Cobravel() bool {
 // Ativa diz se a venda ocupa vaga.
 func (s Status) Ativa() bool { return s != Rejeitada && s != Expirada && s != Cancelada }
 
+// PodeGerarExtras diz se a venda pode receber um link de extras: é de pacote,
+// com o 1º pagamento feito. Inadimplente, só com os extras do evento liberados
+// (ADR 0018).
+func PodeGerarExtras(t Tipo, s Status, extrasLiberados bool) bool {
+	return t == TipoPacote && (s == Parcelando || s == Paga || s == Inadimplente && extrasLiberados)
+}
+
 // Texto é o status para mostrar na tela.
 func (s Status) Texto() string { return strings.ReplaceAll(string(s), "_", " ") }
 

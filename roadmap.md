@@ -60,18 +60,18 @@ Extras depois do pacote: quem tem o pacote com o 1º pagamento feito recebe do a
 
 ## Link de extras (ADR 0012)
 - Extras na mesma hora do pacote: pela caixa do formulário de compra. Depois, só pelo link de extras.
-- Gerado pelo admin na lista de vendas ("Link de extras", ao lado do comprador), só para uma venda de pacote ativa com o 1º pagamento feito (parcelando ou paga). Fica preso ao CPF do comprador, ao evento e à venda do pacote.
+- Gerado pelo admin na lista de vendas ("Link de extras", ao lado do comprador), só para uma venda de pacote ativa com o 1º pagamento feito (parcelando ou paga; inadimplente, só com os extras do evento liberados). Fica preso ao CPF do comprador, ao evento e à venda do pacote.
 - Mesmas regras do link de compra: UUID em texto, uso único, 48 horas, revogável; o admin pode marcar "permitir dias 1 a 4".
 - O formulário mostra o evento, o preço do extra e o primeiro nome do comprador, e pede só a quantidade de extras (pelo menos 1) e a forma de pagamento (parcelas e dia escolhidos de novo). E-mail e telefone vêm do cliente.
 - Recusa a quantidade acima do limite, informando quantos extras ainda cabem, e acima das vagas. Pacote que deixou de estar ativo, ou link desconhecido, usado, expirado, revogado, de evento em rascunho ou fora do período: o formulário não abre, com mensagem genérica.
 - A venda de extras nasce pendente e passa pela aprovação manual, como a do pacote: a vendedora confere as vagas e a ordem dos pedidos.
 
-## Liberação do limite de extras
+## Liberação do limite de extras (ADR 0018)
 - Para vender as vagas que sobram perto do evento, o admin tira o limite de extras por comprador de um evento publicado: cada CPF passa a comprar quantos extras quiser, até acabarem as vagas. A capacidade continua valendo.
-- No detalhe do evento, com vagas sobrando e as vendas abertas: "Liberar extras" na hora, ou programar a liberação para N dias antes do evento (acompanha a data se ela mudar). A programação pode ser alterada ou cancelada até acontecer.
+- No detalhe do evento, com vagas sobrando e as vendas abertas: "Liberar extras" na hora, ou programar a liberação para N dias antes do evento, às 9h (acompanha a data se ela mudar). A programação pode ser alterada ou cancelada até acontecer. Se a data nova deixar a hora dela no passado, a programação é cancelada e gera alerta, sem liberar.
 - Não volta: liberado, o evento fica sem limite de extras até o fim das vendas; o campo do limite deixa de valer e a tela diz desde quando está liberado.
-- Ao liberar, cada comprador com pacote ativo e 1º pagamento feito (parcelando, paga ou inadimplente) recebe por e-mail um link de extras novo, válido até o fim das vendas e de uso único. Links enfileirados na mesma transação que libera, depois de travar o evento.
-- Programada: o agendador libera na hora marcada; se o evento estiver sem vagas, fora do período de vendas ou em rascunho, não libera nem manda e-mail, e avisa o admin em Alertas. Rodar de novo não libera duas vezes nem duplica e-mails.
+- Ao liberar, cada comprador com pacote ativo e 1º pagamento feito (parcelando, paga ou inadimplente) recebe por e-mail um link de extras novo, válido até o fim das vendas (acompanha, se ele mudar) e de uso único. Quem fizer o 1º pagamento depois não recebe sozinho: o admin usa "Link de extras", que no evento liberado vale também para inadimplente. Links enfileirados na mesma transação que libera, depois de travar o evento.
+- Programada: o agendador libera na hora marcada; se o evento estiver sem vagas, fora do período de vendas ou em rascunho, não libera nem manda e-mail, avisa o admin em Alertas e não tenta de novo. Rodar de novo não libera duas vezes nem duplica e-mails.
 - A venda de extras segue igual: nasce pendente e passa pela aprovação manual.
 
 ## Status da venda
@@ -110,14 +110,14 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 - Chargeback ou estorno avisado pelo PagBank e não registrado: bloqueia a entrada e alerta; o admin cancela ou libera (ADR 0004). Reembolso registrado antes do aviso não bloqueia nem alerta, até o valor registrado; registrado depois, a entrada continua bloqueada até "Liberar entrada".
 - Pagamento que não quitou (ADR 0002): "Quitar perdoando a diferença", com confirmação, só com a parcela aberta, a venda cobrável e o pagamento não devolvido. Quita na data do pagamento, com os mesmos efeitos de um pagamento normal.
 - "Novo link de pagamento" vale para qualquer parcela aberta que já tenha link; o anterior deixa de valer.
-- Correção do e-mail do comprador, pelo admin, em venda ativa: vale para a venda, as outras vendas ativas do mesmo pacote (pacote e extras) e o cadastro do cliente; outros eventos não mudam. Invalida os links do formulário e de pagamento já enviados e os QRs não usados, e envia tudo de novo para o endereço novo (ADR 0016).
+- Correção do e-mail do comprador, pelo admin, em venda ativa: vale para a venda, as outras vendas ativas do mesmo pacote (pacote e extras) e o cadastro do cliente; outros eventos não mudam. Invalida os links do formulário, de pagamento e da liberação dos extras já enviados e os QRs não usados, e envia tudo de novo para o endereço novo (ADR 0016).
 - Correção pelo admin do nome/CPF do titular (invalida o QR e reenvia o PDF); ingresso usado não muda. O admin não cria vendas nem muda quantidade, forma de pagamento ou parcelas, e não ignora o limite.
 - Webhooks idempotentes. O aviso não é assinado no sandbox: vale só como aviso, e o pedido citado é consultado na API do PagBank, que é a fonte do estado (ADR 0013).
 - A chamada que cria o pedido no PagBank continua mesmo se o comprador fechar a página, e o resultado é gravado. Assim o QR criado é reaproveitado, em vez de virar pedido órfão.
 
 ## E-mail
 - Envio pela Gmail API (escopo gmail.send) com a conta dedicada; o refresh token é gerado pelo comando `autorizar-gmail`. HTML com versão em texto; remetente com o nome de `GMAIL_NOME_REMETENTE`.
-- Fila com prioridade: links de parcela, formulários, ingressos, reenvios; ordem de chegada dentro de cada grupo. Reenvio é o que o admin pede ("Reenviar link", "Novo link de pagamento").
+- Fila com prioridade: links de parcela, formulários, ingressos, reenvios, liberação dos extras; ordem de chegada dentro de cada grupo. Reenvio é o que o admin pede ("Reenviar link", "Novo link de pagamento").
 - O e-mail é enfileirado na mesma transação que gera o link. Link novo (reenvio) cancela o e-mail anterior ainda na fila; venda expirada tira os seus da fila. Se o anterior já estava em envio e falhar, não é tentado de novo.
 - O e-mail guarda o token só até o envio (ou até falhar ou ser cancelado), para o reenvio levar o mesmo link (ADR 0010).
 - Limite do Gmail (cerca de 500/dia) ou 429: pausa a fila até a hora indicada (sem hora, 1 hora), mantém o e-mail na fila e alerta.
@@ -144,7 +144,7 @@ Saídas: rejeitada, expirada, inadimplente (volta a parcelando quando nenhuma pa
 
 ## Telas
 Painel: login, visão geral, eventos (lista, novo com pacote e extra, detalhe com resumo de ocupação, "Reenviar ingressos"), vendas (lista com filtros e detalhe), aprovações, cobranças (lista, detalhe, formulários pendentes com "Reenviar link" e "Expirar venda" com confirmação, aguardando 1º pagamento com "Expirar venda", "Cancelar venda" com motivo, "Registrar reembolso", "Liberar entrada", correção de e-mail e titulares), inadimplentes, alertas (incluindo cota e autorização do Gmail).
-- Detalhe do evento: dados do evento só para leitura, status (publicar ou voltar para rascunho) e botões "Novo link de compra" (só publicado), "Histórico de links" e "Editar evento", cada um numa página própria. Abaixo, o resumo do evento, com gráficos do Chart.js; sem script, uma barra desenhada no servidor e os mesmos números (ADR 0017).
+- Detalhe do evento: dados do evento só para leitura, status (publicar ou voltar para rascunho) e botões "Novo link de compra" (só publicado), "Histórico de links", "Editar evento" e, quando é possível, "Liberar extras" (na hora ou programar, com quantas vagas sobram e quantos e-mails saem), cada um numa página própria. Abaixo, o resumo do evento, com gráficos do Chart.js; sem script, uma barra desenhada no servidor e os mesmos números (ADR 0017).
 - Novo link de compra: gerar com apelido e, opcionalmente, "permitir dias 1 a 4"; o link gerado aparece na mesma página, pronto para copiar.
 - Histórico de links: links de compra e de extras com situação (aberto, usado com a venda, expirado, revogado) e a última recusa; copiar e revogar os abertos.
 - Vendas: todas as vendas, com filtros por evento, status e método e busca por nome, CPF ou e-mail; colunas comprador, tipo (pacote ou extras), ingressos, total, método, status, pago e em aberto; botão "Link de extras" ao lado do comprador com pacote ativo e 1º pagamento feito; exporta CSV do que estiver filtrado. Substitui a planilha como visão geral.
@@ -201,7 +201,7 @@ Segue os guias da Modern Web Guidance, do Chrome (https://github.com/GoogleChrom
 - [x] 10d. Portaria e revisão: leitura do QR com resultado grande, inclusive ao sol; teste em celular real e só com o teclado.
 
 ### Fase 11: liberação do limite de extras
-- [ ] 11. Liberar extras na hora e programada (dias antes do evento), com e-mail e link de extras para quem tem pacote ativo com o 1º pagamento feito. Testes: depois de liberado, compra acima do antigo limite aceita e acima das vagas recusada; extras simultâneos não estouram a capacidade; só aparece com vagas e vendas abertas; não volta (editar o limite não o reativa); e-mail e link só para pacote ativo com 1º pagamento (inclui inadimplente, exclui aguardando pagamento, cancelada e rejeitada); link vale até o fim das vendas e uma vez só; programação acompanha a mudança de data, pode ser cancelada e não roda duas vezes; programada sem vagas pula e gera alerta; liberação manual e programada simultâneas liberam uma vez só.
+- [x] 11. Liberar extras na hora e programada (dias antes do evento), com e-mail e link de extras para quem tem pacote ativo com o 1º pagamento feito. Testes: depois de liberado, compra acima do antigo limite aceita e acima das vagas recusada; extras simultâneos não estouram a capacidade; só aparece com vagas e vendas abertas; não volta (editar o limite não o reativa); e-mail e link só para pacote ativo com 1º pagamento (inclui inadimplente, exclui aguardando pagamento, cancelada e rejeitada); link vale até o fim das vendas e uma vez só; programação acompanha a mudança de data, pode ser cancelada e não roda duas vezes; programada sem vagas pula e gera alerta; liberação manual e programada simultâneas liberam uma vez só.
 
 ## Lançamento
 

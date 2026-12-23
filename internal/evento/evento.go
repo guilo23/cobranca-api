@@ -48,6 +48,28 @@ type Evento struct {
 	VendasInicio       *time.Time
 	VendasFim          *time.Time
 	Status             Status
+	// Liberação do limite de extras (ADR 0018): depois dela, o limite acima não
+	// vale mais. Programada, é em LiberarExtrasDias antes do evento.
+	ExtrasLiberadosEm *time.Time
+	LiberarExtrasDias *int
+}
+
+// horaDaLiberacao é a hora do dia em que a liberação programada acontece.
+const horaDaLiberacao = 9
+
+// HoraDaLiberacao é quando os extras são liberados, `dias` antes do evento.
+func HoraDaLiberacao(data time.Time, dias int) time.Time {
+	a, m, d := data.In(Fuso).Date()
+	return time.Date(a, m, d-dias, horaDaLiberacao, 0, 0, 0, Fuso)
+}
+
+// LiberacaoProgramada é quando a liberação programada acontece; nil se não há.
+func (e Evento) LiberacaoProgramada() *time.Time {
+	if e.LiberarExtrasDias == nil || e.Data == nil {
+		return nil
+	}
+	t := HoraDaLiberacao(*e.Data, *e.LiberarExtrasDias)
+	return &t
 }
 
 // Formulario são os textos digitados na tela.
